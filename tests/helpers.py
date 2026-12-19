@@ -37,6 +37,8 @@ def make_page(
     status: int = 200,
     content_type: str | None = "text/html; charset=utf-8",
     transfer_bytes: int | None = None,
+    headers_ms: float = 1.0,
+    total_ms: float = 2.0,
 ) -> FetchResult:
     header_items = {} if content_type is None else {"content-type": content_type}
     header_items.update({k.lower(): v for k, v in (headers or {}).items()})
@@ -48,8 +50,8 @@ def make_page(
         headers=tuple(header_items.items()),
         body=body,
         transfer_bytes=len(body) if transfer_bytes is None else transfer_bytes,
-        headers_ms=1.0,
-        total_ms=2.0,
+        headers_ms=headers_ms,
+        total_ms=total_ms,
     )
 
 
