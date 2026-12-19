@@ -320,10 +320,69 @@ def test_security_permissions_policy(headers: dict[str, str], status: Status) ->
             "http://example.com/",
             Status.SKIP,
         ),
+        ({}, "https://example.com/", Status.SKIP),  # no cookies -> SKIP
     ],
 )
 def test_security_cookie_flags(headers: dict[str, str], url: str, status: Status) -> None:
     assert CookieFlagsRule().evaluate(make_ctx(headers=headers, url=url)).status is status
+
+
+def test_security_cookie_flags_no_cookie_values_in_evidence_or_metrics() -> None:
+    """Cookie values and Set-Cookie headers must not appear in evidence or metrics."""
+    headers = {"Set-Cookie": "session=secret123; Secure; HttpOnly; SameSite=Lax"}
+    finding = CookieFlagsRule().evaluate(make_ctx(headers=headers, url="https://example.com/"))
+    # Evidence should be empty (no cookie values leaked)
+    assert finding.evidence == ()
+    # Metrics should only contain counts, not cookie values
+    for metric in finding.metrics:
+        assert "secret123" not in str(metric.value)
+        assert "session=" not in str(metric.value)
+    # Message text should not contain cookie value
+    assert "secret123" not in finding.message.text
+    if finding.recommendation:
+        assert "secret123" not in finding.recommendation.text
+
+
+def test_security_cookie_flags_counts_cookies_with_issues() -> None:
+    """cookies_with_issues should count cookies with any issue, not total issues."""
+    from webgrade.context import AnalysisContext
+    from webgrade.source import FetchResult
+
+    # One cookie with three missing flags (Secure, HttpOnly, SameSite) -> 1 cookie with issues
+    page = FetchResult(
+        requested_url="https://example.com/",
+        final_url="https://example.com/",
+        status_code=200,
+        headers=(("content-type", "text/html"), ("set-cookie", "session=abc")),
+        body=b"<html></html>",
+        transfer_bytes=13,
+        headers_ms=1.0,
+        total_ms=2.0,
+    )
+    finding = CookieFlagsRule().evaluate(AnalysisContext(page))
+    metrics = {m.name: m.value for m in finding.metrics}
+    assert metrics["cookie_count"] == 1
+    assert metrics["cookies_with_issues"] == 1  # one cookie, not three issues
+
+    # Two cookies, one good, one bad -> 1 cookie with issues
+    page = FetchResult(
+        requested_url="https://example.com/",
+        final_url="https://example.com/",
+        status_code=200,
+        headers=(
+            ("content-type", "text/html"),
+            ("set-cookie", "good=1; Secure; HttpOnly; SameSite=Lax"),
+            ("set-cookie", "bad=2"),  # missing all flags
+        ),
+        body=b"<html></html>",
+        transfer_bytes=13,
+        headers_ms=1.0,
+        total_ms=2.0,
+    )
+    finding = CookieFlagsRule().evaluate(AnalysisContext(page))
+    metrics = {m.name: m.value for m in finding.metrics}
+    assert metrics["cookie_count"] == 2
+    assert metrics["cookies_with_issues"] == 1
 
 
 @pytest.mark.parametrize(
@@ -420,6 +479,27 @@ def test_best_practices_viewport() -> None:
     )
     assert rule.evaluate(make_ctx(html_no_device_width)).status is Status.WARN
 
+    # Malformed maximum-scale should not crash and should not trigger max-scale warning
+    html_malformed_max_scale = (
+        '<!doctype html><html><head><meta name="viewport" '
+        'content="initial-scale=1, maximum-scale=not-a-number"><title>T</title></head>'
+        "<body></body></html>"
+    )
+    finding = rule.evaluate(make_ctx(html_malformed_max_scale))
+    # Should not FAIL/ERROR due to parsing, should WARN about missing device-width only
+    assert finding.status is Status.WARN
+    assert finding.message.code == "best-practices.viewport.no-device-width"
+
+    # Malformed maximum-scale with width=device-width should PASS (no max-scale warning)
+    html_malformed_max_scale_with_width = (
+        '<!doctype html><html><head><meta name="viewport" '
+        'content="width=device-width, maximum-scale=not-a-number"><title>T</title></head>'
+        "<body></body></html>"
+    )
+    finding = rule.evaluate(make_ctx(html_malformed_max_scale_with_width))
+    assert finding.status is Status.PASS
+    assert finding.message.code == "best-practices.viewport.ok"
+
 
 @pytest.mark.parametrize(
     ("status", "expected"),
@@ -505,7 +585,6 @@ def test_best_practices_noopener() -> None:
 def test_best_practices_favicon() -> None:
     from helpers import make_page
     from webgrade.context import AnalysisContext
-    from webgrade.models import ResourceKind
     from webgrade.source import FetchResult
 
     rule = FaviconRule()
@@ -517,7 +596,7 @@ def test_best_practices_favicon() -> None:
     assert finding.status is Status.WARN
     assert finding.message.code == "best-practices.favicon.missing-link"
 
-    # Favicon link declared but not accessible (resource not prefetched in unit test)
+    # Favicon link declared but not checked (resource not prefetched in unit test)
     html_with_favicon = (
         '<!doctype html><html><head><link rel="icon" href="/favicon.ico">'
         "<title>T</title></head><body></body></html>"
@@ -525,9 +604,9 @@ def test_best_practices_favicon() -> None:
     ctx = AnalysisContext(make_page(html_with_favicon))
     finding = rule.evaluate(ctx)
     assert finding.status is Status.WARN
-    assert finding.message.code == "best-practices.favicon.unreachable"
+    assert finding.message.code == "best-practices.favicon.unchecked"
 
-    # Favicon link declared and accessible (mock resource)
+    # Favicon link declared and accessible (mock resource with string key "favicon")
     favicon_resource = FetchResult(
         requested_url="https://example.com/favicon.ico",
         final_url="https://example.com/favicon.ico",
@@ -538,7 +617,45 @@ def test_best_practices_favicon() -> None:
         headers_ms=1.0,
         total_ms=2.0,
     )
-    ctx = AnalysisContext(make_page(html_with_favicon), {ResourceKind.FAVICON: favicon_resource})
+    ctx = AnalysisContext(make_page(html_with_favicon), {"favicon": favicon_resource})
     finding = rule.evaluate(ctx)
     assert finding.status is Status.PASS
     assert finding.message.code == "best-practices.favicon.ok"
+
+    # Favicon link declared but unreachable (non-2xx status)
+    favicon_resource_404 = FetchResult(
+        requested_url="https://example.com/favicon.ico",
+        final_url="https://example.com/favicon.ico",
+        status_code=404,
+        headers=(("content-type", "text/html"),),
+        body=b"not found",
+        transfer_bytes=9,
+        headers_ms=1.0,
+        total_ms=2.0,
+    )
+    ctx = AnalysisContext(make_page(html_with_favicon), {"favicon": favicon_resource_404})
+    finding = rule.evaluate(ctx)
+    assert finding.status is Status.WARN
+    assert finding.message.code == "best-practices.favicon.unreachable"
+
+    # Custom favicon href
+    html_custom_favicon = (
+        '<!doctype html><html><head><link rel="icon" href="/custom-icon.png">'
+        "<title>T</title></head><body></body></html>"
+    )
+    custom_favicon_resource = FetchResult(
+        requested_url="https://example.com/custom-icon.png",
+        final_url="https://example.com/custom-icon.png",
+        status_code=200,
+        headers=(("content-type", "image/png"),),
+        body=b"fake",
+        transfer_bytes=4,
+        headers_ms=1.0,
+        total_ms=2.0,
+    )
+    ctx = AnalysisContext(make_page(html_custom_favicon), {"favicon": custom_favicon_resource})
+    finding = rule.evaluate(ctx)
+    assert finding.status is Status.PASS
+    # Check that favicon_url metric reflects the custom href
+    metrics = {m.name: m.value for m in finding.metrics}
+    assert metrics["favicon_url"] == "https://example.com/custom-icon.png"

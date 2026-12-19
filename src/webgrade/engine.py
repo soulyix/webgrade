@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 
 from webgrade import __version__
 from webgrade.config import AnalysisConfig
-from webgrade.context import AnalysisContext
+from webgrade.context import AnalysisContext, extract_favicon_url
 from webgrade.errors import AnalysisTimeoutError, FetchError, UnsupportedContentError
 from webgrade.models import (
     Finding,
@@ -89,6 +89,9 @@ class AnalysisEngine:
             if loop.time() >= deadline_at:  # a running rule cannot be interrupted
                 raise _deadline_error(self._config.deadline_s)
             results.append(_run_rule(rule, ctx))
+        # Check deadline after all rules complete (last rule may have taken long)
+        if loop.time() >= deadline_at:
+            raise _deadline_error(self._config.deadline_s)
         return Report(
             tool_version=__version__,
             generated_at=datetime.now(UTC),
@@ -110,28 +113,46 @@ class AnalysisEngine:
 
     async def _fetch_resources(
         self, page: FetchResult, rules: Sequence[Rule], warnings: list[Message]
-    ) -> dict[ResourceKind, FetchResult]:
+    ) -> dict[str, FetchResult]:
+        """Fetch auxiliary resources declared by rules.
+
+        For FAVICON, we parse the HTML to find the declared href and fetch that
+        instead of the fixed /favicon.ico path.
+        """
         kinds = sorted({kind for rule in rules for kind in rule.required_resources})
         if not kinds:
             return {}
+
         base = origin(page.final_url)
 
-        async def load(kind: ResourceKind) -> tuple[FetchResult | None, Message | None]:
+        # Determine favicon URL if any rule needs it
+        favicon_url: str | None = None
+        if ResourceKind.FAVICON in kinds:
+            favicon_url = extract_favicon_url(page.text, page.final_url)
+
+        async def load(kind: ResourceKind) -> tuple[str, FetchResult | None, Message | None]:
+            """Returns (resource_key, result, error)."""
             try:
-                return await self._fetcher.fetch(base + kind.path), None
+                if kind is ResourceKind.FAVICON and favicon_url is not None:
+                    return "favicon", await self._fetcher.fetch(favicon_url), None
+                return kind.value, await self._fetcher.fetch(base + kind.path), None
             except FetchError as exc:  # auxiliary resources are best-effort
-                return None, Message.of(
-                    "engine.resource-unavailable",
-                    "Could not fetch {resource}: {reason}",
-                    resource=kind.value,
-                    reason=str(exc),
+                return (
+                    kind.value,
+                    None,
+                    Message.of(
+                        "engine.resource-unavailable",
+                        "Could not fetch {resource}: {reason}",
+                        resource=kind.value,
+                        reason=str(exc),
+                    ),
                 )
 
         outcomes = await asyncio.gather(*(load(kind) for kind in kinds))
-        resources: dict[ResourceKind, FetchResult] = {}
-        for kind, (result, error) in zip(kinds, outcomes, strict=True):
+        resources: dict[str, FetchResult] = {}
+        for resource_key, result, error in outcomes:
             if result is not None:
-                resources[kind] = result
+                resources[resource_key] = result
             if error is not None:
                 warnings.append(error)
         return resources

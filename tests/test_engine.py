@@ -188,17 +188,51 @@ async def test_favicon_resource_kind_prefetch() -> None:
         required_resources = frozenset({ResourceKind.FAVICON})
 
         def evaluate(self, ctx: AnalysisContext) -> Finding:
-            favicon = ctx.resource(ResourceKind.FAVICON)
+            favicon = ctx.resource("favicon")  # string key now
             if favicon is None:
                 return Finding.skip(Message.of("seo.favicon.unavailable", "favicon unavailable"))
             return Finding.passed(
                 Message.of("seo.favicon.ok", "favicon: HTTP {status}", status=favicon.status_code)
             )
 
+    # Test with default /favicon.ico (no favicon link in HTML)
     favicon = make_page("", url="https://example.com/favicon.ico", content_type="image/x-icon")
     fetcher = FakeFetcher({URL: make_page(), "https://example.com/favicon.ico": favicon})
     report = await _engine([_NeedsFavicon()], fetcher).analyze(URL)
     assert fetcher.calls == [URL, "https://example.com/favicon.ico"]
+    assert report.results[0].status is Status.PASS
+
+    # Test with custom favicon href declared in HTML
+    class _NeedsCustomFavicon(Rule):
+        id = "seo.custom-favicon"
+        title = "Custom Favicon"
+        category = Category.SEO
+        required_resources = frozenset({ResourceKind.FAVICON})
+
+        def evaluate(self, ctx: AnalysisContext) -> Finding:
+            favicon = ctx.resource("favicon")
+            if favicon is None:
+                return Finding.skip(
+                    Message.of("seo.custom-favicon.unavailable", "favicon unavailable")
+                )
+            return Finding.passed(
+                Message.of(
+                    "seo.custom-favicon.ok", "favicon: HTTP {status}", status=favicon.status_code
+                )
+            )
+
+    custom_favicon = make_page(
+        "", url="https://example.com/custom.ico", content_type="image/x-icon"
+    )
+    html_with_custom = (
+        '<!doctype html><html><head><link rel="icon" href="/custom.ico"><title>T</title></head>'
+        "<body></body></html>"
+    )
+    fetcher = FakeFetcher(
+        {URL: make_page(html_with_custom), "https://example.com/custom.ico": custom_favicon}
+    )
+    report = await _engine([_NeedsCustomFavicon()], fetcher).analyze(URL)
+    assert fetcher.calls == [URL, "https://example.com/custom.ico"]
     assert report.results[0].status is Status.PASS
 
 
@@ -282,6 +316,28 @@ async def test_deadline_is_checked_between_rules() -> None:
     with pytest.raises(AnalysisTimeoutError):
         await engine.analyze(URL)
     assert ran == []
+
+
+async def test_deadline_checked_after_last_rule() -> None:
+    """Deadline should be enforced even after the last rule completes."""
+    import time
+
+    from webgrade.errors import AnalysisTimeoutError
+
+    class VerySlow(_Seen):
+        id = "seo.very-slow"
+
+        def evaluate(self, ctx: AnalysisContext) -> Finding:
+            time.sleep(0.2)  # Only rule, takes longer than deadline
+            return Finding.passed(Message.of("seo.very-slow.ok", "ok"))
+
+    engine = AnalysisEngine(
+        RuleRegistry([VerySlow()]),
+        FakeFetcher({URL: make_page()}),
+        AnalysisConfig(deadline_s=0.1),
+    )
+    with pytest.raises(AnalysisTimeoutError):
+        await engine.analyze(URL)
 
 
 async def test_generous_deadline_does_not_interfere() -> None:

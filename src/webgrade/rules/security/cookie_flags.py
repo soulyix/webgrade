@@ -6,7 +6,7 @@ from webgrade.context import AnalysisContext
 from webgrade.models import Category, Finding, Message, Metric
 from webgrade.rules.base import Rule
 
-_COOKIE_PATTERN: re.Pattern[str] = re.compile(r"([^=;\s]+)=([^;]*)(?:;\s*([^;]*))*", re.IGNORECASE)
+_COOKIE_NAME_PATTERN: re.Pattern[str] = re.compile(r"^\s*([^=;\s]+)=", re.IGNORECASE)
 _SAMESITE_PATTERN: re.Pattern[str] = re.compile(r"samesite=(\w+)", re.IGNORECASE)
 _SECURE_PATTERN: re.Pattern[str] = re.compile(r"\bsecure\b", re.IGNORECASE)
 _HTTPONLY_PATTERN: re.Pattern[str] = re.compile(r"\bhttponly\b", re.IGNORECASE)
@@ -37,64 +37,56 @@ class CookieFlagsRule(Rule):
         )
 
         if not cookie_values:
-            return Finding.passed(
+            return Finding.skip(
                 Message.of("security.cookie-flags.no-cookies", "No Set-Cookie headers present."),
                 metrics=(Metric(name="cookie_count", value=0),),
             )
 
-        issues: list[str] = []
-        cookie_metrics: list[Metric] = []
-        evidence_parts: list[str] = []
+        cookies_with_issues = 0
+        total_cookies = len(cookie_values)
 
         for cookie in cookie_values:
-            name_match = re.match(r"([^=;\s]+)=", cookie)
-            name = name_match.group(1) if name_match else "unknown"
+            name_match = _COOKIE_NAME_PATTERN.match(cookie)
+            _ = name_match.group(1) if name_match else "unknown"  # cookie name, not used further
 
             has_secure = bool(_SECURE_PATTERN.search(cookie))
             has_httponly = bool(_HTTPONLY_PATTERN.search(cookie))
             samesite_match = _SAMESITE_PATTERN.search(cookie)
             samesite = samesite_match.group(1).lower() if samesite_match else "none"
 
-            cookie_metrics.append(
-                Metric(
-                    name=f"cookie_{name}",
-                    value=f"secure={has_secure}, httponly={has_httponly}, samesite={samesite}",
-                )
-            )
-
-            evidence_parts.append(f"{name}: {cookie[:120]}")
-
+            has_issue = False
             if not has_secure:
-                issues.append(f"Cookie '{name}' missing Secure flag")
+                has_issue = True
             if not has_httponly:
-                issues.append(f"Cookie '{name}' missing HttpOnly flag")
-            if samesite not in ("lax", "strict", "none"):
-                issues.append(f"Cookie '{name}' has invalid SameSite value '{samesite}'")
-            elif samesite == "none" and not has_secure:
-                issues.append(f"Cookie '{name}' has SameSite=None without Secure flag")
+                has_issue = True
+            if samesite not in ("lax", "strict", "none") or (samesite == "none" and not has_secure):
+                has_issue = True
+
+            if has_issue:
+                cookies_with_issues += 1
 
         metrics = (
-            Metric(name="cookie_count", value=len(cookie_values)),
-            Metric(name="cookies_with_issues", value=len(issues)),
+            Metric(name="cookie_count", value=total_cookies),
+            Metric(name="cookies_with_issues", value=cookies_with_issues),
         )
 
-        if issues:
+        if cookies_with_issues > 0:
             return Finding.warn(
                 Message.of(
                     "security.cookie-flags.issues",
-                    "{count} cookie(s) have security flag issues.",
-                    count=len(issues),
+                    "{count} of {total} cookie(s) have security flag issues.",
+                    count=cookies_with_issues,
+                    total=total_cookies,
                 ),
                 recommendation=advice,
                 metrics=metrics,
-                evidence=tuple(evidence_parts[:5]),
             )
 
         return Finding.passed(
             Message.of(
                 "security.cookie-flags.ok",
                 "All {count} cookie(s) have Secure, HttpOnly, and valid SameSite flags.",
-                count=len(cookie_values),
+                count=total_cookies,
             ),
             metrics=metrics,
         )
