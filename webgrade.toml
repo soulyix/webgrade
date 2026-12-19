@@ -1,0 +1,64 @@
+# WebGrade configuration file
+# Place this file in your project root or pass --config /path/to/webgrade.toml
+# All settings are optional; defaults are shown in comments.
+
+# Overall analysis deadline (wall-clock seconds). Checked between rules.
+# CLI: --deadline
+# Range: 0.1–600
+deadline_s = 30.0
+
+# Limit analysis to specific categories (empty = all).
+# CLI: --only (repeatable or comma-separated)
+# Values: "seo", "accessibility", "performance", "security", "best-practices"
+# only_categories = ["seo", "accessibility"]
+
+[http]
+# Per-request timeout (seconds).
+# CLI: --timeout
+# Range: 0.1–120
+timeout_s = 10.0
+
+# Maximum response body size (bytes, decoded). 5 MiB default.
+# CLI: --max-response-mb (megabytes)
+# Range: >0 (CLI: 0.1–100 MiB)
+max_response_bytes = 5242880
+
+# Maximum redirects to follow.
+# CLI: --max-redirects
+# Range: 0–20
+max_redirects = 5
+
+# Hard request budget per fetcher instance.
+# Range: 1–50
+max_requests = 8
+
+# Maximum concurrent requests.
+# Range: 1–10
+max_concurrency = 2
+
+# Minimum interval between request starts (seconds).
+# Range: >= 0
+min_request_interval_s = 0.25
+
+# Allow localhost and private/reserved IPs (lexical check only).
+# CLI: --allow-private-hosts
+# WARNING: Not safe for untrusted URLs on a server. See docs/ARCHITECTURE.md.
+allow_private_hosts = false
+
+# Honour HTTP(S)_PROXY / NO_PROXY environment variables.
+trust_env = true
+
+# User-Agent header sent with requests.
+user_agent = "WebGrade/0.1.0"
+
+[scoring]
+# Points per status in [0, 1]; null excludes from scoring.
+# Default: pass=1.0, warn=0.5, fail=0.0, skip=null, error=null
+# status_points = { pass = 1.0, warn = 0.5, fail = 0.0, skip = null, error = null }
+
+# Category weights (multiplier). Missing categories weigh 1.0.
+# category_weights = { seo = 1.0, accessibility = 1.0, performance = 1.0, security = 1.0, "best-practices" = 1.0 }
+
+# Minimum score for grades A, B, C, D (descending, 0–100).
+# Default: A>=90, B>=80, C>=70, D>=60
+# grade_thresholds = [90.0, 80.0, 70.0, 60.0]

@@ -1,7 +1,9 @@
 """Typed configuration. Immutable (including nested mappings); build once, pass explicitly."""
 
 import math
+import tomllib
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Annotated, Final, Self, TypeAlias
 
 from pydantic import AfterValidator, Field, PlainSerializer, model_validator
@@ -79,3 +81,64 @@ class AnalysisConfig(FrozenModel):
     # timeouts and the request budget in ``http`` still apply. A running rule cannot be
     # interrupted; the deadline is checked between rules.
     deadline_s: float = Field(default=30.0, gt=0, le=600)
+
+
+# Known TOML keys for validation (top-level and nested)
+_KNOWN_TOP_KEYS: Final = frozenset({"http", "scoring", "only_categories", "deadline_s"})
+_KNOWN_HTTP_KEYS: Final = frozenset(
+    {
+        "timeout_s",
+        "max_response_bytes",
+        "max_redirects",
+        "max_requests",
+        "max_concurrency",
+        "min_request_interval_s",
+        "allow_private_hosts",
+        "trust_env",
+        "user_agent",
+    }
+)
+_KNOWN_SCORING_KEYS: Final = frozenset({"status_points", "category_weights", "grade_thresholds"})
+
+
+def _check_unknown_keys(data: dict[str, object], known_keys: frozenset[str], section: str) -> None:
+    """Raise ValueError if data contains keys not in known_keys."""
+    unknown = set(data.keys()) - known_keys
+    if unknown:
+        raise ValueError(
+            f"Unknown key(s) in [{section}]: {', '.join(sorted(unknown))}. "
+            f"Allowed: {', '.join(sorted(known_keys))}"
+        )
+
+
+def load_config_file(path: Path) -> AnalysisConfig:
+    """Load an ``AnalysisConfig`` from a TOML file.
+
+    The file maps to the nested structure of ``AnalysisConfig``:
+    ``http``, ``scoring``, ``only_categories``, ``deadline_s``.
+    Unknown keys at any level raise a clear error.
+    ``only_categories`` is a list of category values.
+    """
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    _check_unknown_keys(data, _KNOWN_TOP_KEYS, "root")
+
+    http_data = data.get("http", {})
+    if http_data:
+        _check_unknown_keys(http_data, _KNOWN_HTTP_KEYS, "http")
+    scoring_data = data.get("scoring", {})
+    if scoring_data:
+        _check_unknown_keys(scoring_data, _KNOWN_SCORING_KEYS, "scoring")
+
+    only_categories = data.get("only_categories", [])
+    deadline_s = data.get("deadline_s")
+
+    http_cfg = HttpConfig(**http_data) if http_data else HttpConfig()
+    scoring_cfg = ScoringConfig(**scoring_data) if scoring_data else ScoringConfig()
+    categories = frozenset(Category(c) for c in only_categories) if only_categories else frozenset()
+
+    return AnalysisConfig(
+        http=http_cfg,
+        scoring=scoring_cfg,
+        only_categories=categories,
+        deadline_s=deadline_s if deadline_s is not None else 30.0,
+    )

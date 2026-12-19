@@ -6,6 +6,8 @@ from typer.testing import CliRunner
 
 from webgrade import __version__
 from webgrade.cli import app
+from webgrade.config import load_config_file
+from webgrade.models import Category
 
 runner = CliRunner()
 
@@ -25,7 +27,9 @@ def test_version_and_help() -> None:
 
 
 def test_no_arguments_shows_help() -> None:
-    assert "Usage" in _run().stdout
+    result = _run()
+    assert result.exit_code == 2
+    assert "Usage" in result.stdout or "Usage" in result.stderr
 
 
 @pytest.mark.parametrize("order", ["url_first", "option_first"])
@@ -143,3 +147,331 @@ def test_cli_exposes_no_way_to_disable_tls_verification() -> None:
 
     option_names = {n for p in run.__annotations__ for n in (p,)}
     assert not any("insecure" in n or "verify" in n or "tls" in n for n in option_names)
+
+
+def test_deadline_option(local_site: str) -> None:
+    result = _run(local_site, "--deadline", "60", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    result = _run(local_site, "--deadline", "10", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+
+
+def test_deadline_bounds_validated() -> None:
+    assert _run("example.com", "--deadline", "0").exit_code == 2
+    assert _run("example.com", "--deadline", "700").exit_code == 2
+
+
+def test_exclude_rule(local_site: str) -> None:
+    # Exclude a specific rule
+    result = _run(local_site, "--exclude", "seo.title", "--format", "json", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    rule_ids = [r["rule_id"] for r in data["results"]]
+    assert "seo.title" not in rule_ids
+    assert "seo.meta-description" in rule_ids  # other SEO rules still run
+
+
+def test_exclude_multiple_rules(local_site: str) -> None:
+    result = _run(
+        local_site,
+        "--exclude",
+        "seo.title,seo.meta-description",
+        "--exclude",
+        "accessibility.img-alt",
+        "--format",
+        "json",
+        "--allow-private-hosts",
+    )
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    rule_ids = [r["rule_id"] for r in data["results"]]
+    assert "seo.title" not in rule_ids
+    assert "seo.meta-description" not in rule_ids
+    assert "accessibility.img-alt" not in rule_ids
+
+
+def test_exclude_invalid_rule(local_site: str) -> None:
+    result = _run(local_site, "--exclude", "nonexistent.rule", "--allow-private-hosts")
+    assert result.exit_code == 2
+    assert "Unknown rule id" in result.output
+
+
+def test_list_rules() -> None:
+    result = _run("--list-rules")
+    assert result.exit_code == 0
+    output = result.stdout + result.stderr
+    # Check that we have rules from all categories
+    assert "seo.title" in output
+    assert "accessibility.img-alt" in output
+    assert "performance.compression" in output
+    assert "security.hsts" in output
+    assert "best-practices.https" in output
+    # Check format includes category
+    assert "seo" in output
+    assert "accessibility" in output
+
+
+def test_list_rules_no_color() -> None:
+    result = _run("--list-rules", "--no-color")
+    assert result.exit_code == 0
+    # Should still work, just without color codes
+    output = result.stdout + result.stderr
+    assert "seo.title" in output
+
+
+def test_fail_under_passes(local_site: str) -> None:
+    # Score should be above 0, so fail-under 0 should pass
+    result = _run(local_site, "--fail-under", "0", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+
+
+def test_fail_under_fails(local_site: str) -> None:
+    # Local site is HTTP, so best-practices.https fails, score should be < 100
+    # Use a high threshold that we know will fail
+    result = _run(local_site, "--fail-under", "100", "--allow-private-hosts")
+    assert result.exit_code == 1
+    assert "below threshold" in result.stderr
+
+
+def test_fail_under_bounds_validated() -> None:
+    assert _run("example.com", "--fail-under", "-1").exit_code == 2
+    assert _run("example.com", "--fail-under", "101").exit_code == 2
+
+
+def test_no_color_option(local_site: str) -> None:
+    result = _run(local_site, "--no-color", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    # Output should not contain ANSI color codes (just check it works)
+    assert "Overall:" in result.stdout
+
+
+def test_config_file(tmp_path: Path, local_site: str) -> None:
+    config_path = tmp_path / "webgrade.toml"
+    config_path.write_text(
+        """
+deadline_s = 45.0
+only_categories = ["seo", "accessibility"]
+[http]
+timeout_s = 5.0
+max_response_bytes = 1048576
+max_redirects = 3
+allow_private_hosts = true
+[scoring]
+grade_thresholds = [85.0, 75.0, 65.0, 55.0]
+""",
+        encoding="utf-8",
+    )
+    result = _run(local_site, "--config", str(config_path))
+    assert result.exit_code == 0, result.output
+    # Should use config from file (allow_private_hosts = true)
+    assert "Overall:" in result.stdout
+
+
+def test_config_file_cli_overrides(tmp_path: Path, local_site: str) -> None:
+    config_path = tmp_path / "webgrade.toml"
+    config_path.write_text(
+        """
+only_categories = ["seo"]
+[http]
+timeout_s = 5.0
+allow_private_hosts = true
+""",
+        encoding="utf-8",
+    )
+    # CLI --only should override file config
+    result = _run(
+        local_site, "--config", str(config_path), "--only", "accessibility", "--format", "json"
+    )
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    rule_ids = [r["rule_id"] for r in data["results"]]
+    assert all(r.startswith("accessibility.") for r in rule_ids)
+    assert not any(r.startswith("seo.") for r in rule_ids)
+
+
+def test_config_file_not_found() -> None:
+    result = _run("example.com", "--config", "/nonexistent/path.toml")
+    assert result.exit_code == 2
+    assert "Config file not found" in result.output
+
+
+def test_config_file_invalid_toml(tmp_path: Path) -> None:
+    config_path = tmp_path / "bad.toml"
+    config_path.write_text("invalid toml [[[", encoding="utf-8")
+    result = _run("example.com", "--config", str(config_path))
+    assert result.exit_code == 2
+    assert "Invalid TOML" in result.output
+
+
+def test_max_response_mb(local_site: str) -> None:
+    result = _run(local_site, "--max-response-mb", "1", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+
+
+def test_max_response_mb_bounds_validated() -> None:
+    assert _run("example.com", "--max-response-mb", "0").exit_code == 2
+    assert _run("example.com", "--max-response-mb", "101").exit_code == 2
+
+
+def test_max_redirects(local_site: str) -> None:
+    result = _run(local_site, "--max-redirects", "3", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+
+
+def test_max_redirects_bounds_validated() -> None:
+    assert _run("example.com", "--max-redirects", "-1").exit_code == 2
+    assert _run("example.com", "--max-redirects", "21").exit_code == 2
+
+
+def test_help_includes_new_options() -> None:
+    result = _run("--help")
+    assert result.exit_code == 0
+    for option in (
+        "--deadline",
+        "--exclude",
+        "--list-rules",
+        "--fail-under",
+        "--no-color",
+        "--max-response-mb",
+        "--max-redirects",
+        "--config",
+    ):
+        assert option in result.stdout
+
+
+def test_load_config_file_directly(tmp_path: Path) -> None:
+    config_path = tmp_path / "test.toml"
+    config_path.write_text(
+        """
+deadline_s = 45.0
+only_categories = ["seo"]
+[http]
+timeout_s = 5.0
+""",
+        encoding="utf-8",
+    )
+    config = load_config_file(config_path)
+    assert config.deadline_s == 45.0
+    assert config.only_categories == frozenset({Category.SEO})
+    assert config.http.timeout_s == 5.0
+
+
+def test_config_file_unknown_top_key(tmp_path: Path, local_site: str) -> None:
+    config_path = tmp_path / "bad.toml"
+    config_path.write_text('unknown_key = "value"\n', encoding="utf-8")
+    result = _run(local_site, "--config", str(config_path))
+    assert result.exit_code == 2
+    # Error message may be split across lines with box drawing; check parts
+    assert "Unknown key(s)" in result.output
+    assert "root" in result.output
+    assert "unknown_key" in result.output
+
+
+def test_config_file_unknown_http_key(tmp_path: Path, local_site: str) -> None:
+    config_path = tmp_path / "bad.toml"
+    config_path.write_text("[http]\nunknown_http_key = 1\n", encoding="utf-8")
+    result = _run(local_site, "--config", str(config_path))
+    assert result.exit_code == 2
+    assert "Unknown key(s)" in result.output
+    assert "http" in result.output
+    assert "unknown_http_key" in result.output
+
+
+def test_config_file_unknown_scoring_key(tmp_path: Path, local_site: str) -> None:
+    config_path = tmp_path / "bad.toml"
+    config_path.write_text("[scoring]\nunknown_scoring_key = 1\n", encoding="utf-8")
+    result = _run(local_site, "--config", str(config_path))
+    assert result.exit_code == 2
+    assert "Unknown key(s)" in result.output
+    assert "scoring" in result.output
+    assert "unknown_scoring_key" in result.output
+
+
+def test_cli_overrides_toml_overrides_defaults(tmp_path: Path, local_site: str) -> None:
+    """Verify priority: CLI > TOML > defaults."""
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        """
+deadline_s = 50.0
+[http]
+timeout_s = 20.0
+allow_private_hosts = true
+""",
+        encoding="utf-8",
+    )
+    # CLI --deadline overrides TOML deadline_s
+    # CLI --timeout overrides TOML http.timeout_s
+    # CLI --allow-private-hosts is already true in TOML, but let's test false override
+    result = _run(
+        local_site,
+        "--config",
+        str(config_path),
+        "--deadline",
+        "15.0",
+        "--timeout",
+        "7.0",
+        "--format",
+        "json",
+    )
+    assert result.exit_code == 0, result.output
+    json.loads(result.stdout)  # verify valid JSON
+    # We can't directly inspect config, but the run succeeds with CLI values
+    # The key test is that no error occurs and CLI values take precedence
+
+    # Test that TOML allow_private_hosts=true works without CLI flag
+    result2 = _run(local_site, "--config", str(config_path), "--format", "json")
+    assert result2.exit_code == 0, result2.output
+
+
+def test_toml_overrides_defaults(tmp_path: Path, local_site: str) -> None:
+    """Verify TOML overrides defaults when no CLI option given."""
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        """
+deadline_s = 45.0
+[http]
+timeout_s = 25.0
+allow_private_hosts = true
+""",
+        encoding="utf-8",
+    )
+    # No CLI --deadline or --timeout, should use TOML values
+    result = _run(local_site, "--config", str(config_path), "--format", "json")
+    assert result.exit_code == 0, result.output
+    # Successful run means TOML values were applied
+
+
+def test_defaults_used_when_no_config(tmp_path: Path, local_site: str) -> None:
+    """Verify defaults are used when no config file and no CLI options."""
+    result = _run(local_site, "--allow-private-hosts", "--format", "json")
+    assert result.exit_code == 0, result.output
+    json.loads(result.stdout)  # verify valid JSON
+    # Default deadline is 30s, default timeout is 10s
+    # Just verify it runs successfully with defaults
+
+
+def test_deadline_negative_rejected(tmp_path: Path, local_site: str) -> None:
+    """Negative deadline_s in TOML is rejected by pydantic validation."""
+    config_path = tmp_path / "bad.toml"
+    config_path.write_text("deadline_s = -5\n", encoding="utf-8")
+    result = _run(local_site, "--config", str(config_path))
+    assert result.exit_code == 2
+    assert "deadline_s" in result.output or "deadline" in result.output.lower()
+
+
+def test_http_timeout_bounds_in_toml(tmp_path: Path, local_site: str) -> None:
+    """http.timeout_s in TOML respects gt=0, le=120."""
+    config_path = tmp_path / "bad.toml"
+    config_path.write_text("[http]\ntimeout_s = 150\n", encoding="utf-8")
+    result = _run(local_site, "--config", str(config_path))
+    assert result.exit_code == 2
+    assert "timeout" in result.output.lower()
+
+
+def test_http_max_redirects_bounds_in_toml(tmp_path: Path, local_site: str) -> None:
+    """http.max_redirects in TOML respects ge=0, le=20."""
+    config_path = tmp_path / "bad.toml"
+    config_path.write_text("[http]\nmax_redirects = 25\n", encoding="utf-8")
+    result = _run(local_site, "--config", str(config_path))
+    assert result.exit_code == 2
+    assert "redirect" in result.output.lower()

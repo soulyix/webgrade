@@ -62,6 +62,8 @@ ALLOWED: dict[str, set[str]] = {
         "webgrade.errors",
         "webgrade.models",
         "webgrade.reporting",
+        "webgrade.rules.builtin",
+        "webgrade.rules.registry",
     },
     "webgrade.__main__": {"webgrade.cli"},
 }
