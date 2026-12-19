@@ -1,3 +1,5 @@
+import xml.etree.ElementTree as ET
+
 from webgrade.context import AnalysisContext
 from webgrade.models import Category, Finding, Message, Metric, ResourceKind
 from webgrade.rules.base import Rule
@@ -28,7 +30,7 @@ class SitemapXmlRule(Rule):
         )
 
         if sitemap is None:
-            return Finding.fail(
+            return Finding.warn(
                 Message.of(
                     "seo.sitemap-xml.unavailable",
                     "Could not fetch sitemap.xml (network error).",
@@ -41,7 +43,8 @@ class SitemapXmlRule(Rule):
             )
 
         if sitemap.status_code == 404:
-            return Finding.fail(
+            # Missing sitemap.xml is a recommendation, not a hard failure
+            return Finding.warn(
                 Message.of(
                     "seo.sitemap-xml.missing",
                     "The site has no sitemap.xml (404).",
@@ -79,29 +82,63 @@ class SitemapXmlRule(Rule):
                 metrics=metrics,
             )
 
-        # Quick check for valid sitemap structure
-        content_lower = content.lower()
-        has_urlset = "<urlset" in content_lower
-        has_sitemapindex = "<sitemapindex" in content_lower
-
-        if not (has_urlset or has_sitemapindex):
+        # Parse XML safely using ElementTree (defusedxml not needed for trusted same-origin)
+        try:
+            root = ET.fromstring(content)
+        except ET.ParseError as e:
             return Finding.warn(
                 Message.of(
-                    "seo.sitemap-xml.invalid",
-                    "sitemap.xml does not appear to be a valid sitemap "
-                    "(missing urlset/sitemapindex).",
+                    "seo.sitemap-xml.parse-error",
+                    "sitemap.xml is not valid XML: {error}",
+                    error=str(e),
                 ),
                 recommendation=Message.of(
-                    "seo.sitemap-xml.advice-invalid",
+                    "seo.sitemap-xml.advice-parse-error",
+                    "Fix the XML syntax error in sitemap.xml.",
+                ),
+                metrics=metrics,
+                evidence=(content[:500],),
+            )
+
+        # Check root element
+        tag = root.tag
+        # Handle namespaces: {namespace}localname
+        if "}" in tag:
+            tag = tag.split("}", 1)[1]
+
+        if tag not in ("urlset", "sitemapindex"):
+            return Finding.warn(
+                Message.of(
+                    "seo.sitemap-xml.invalid-root",
+                    "sitemap.xml root element is '{tag}', expected 'urlset' or 'sitemapindex'.",
+                    tag=tag,
+                ),
+                recommendation=Message.of(
+                    "seo.sitemap-xml.advice-invalid-root",
                     "Ensure sitemap.xml has a valid <urlset> or <sitemapindex> root element.",
                 ),
                 metrics=metrics,
                 evidence=(content[:500],),
             )
 
-        # Count URLs in sitemap (rough estimate)
-        url_count = content_lower.count("<url>")
-        sitemap_count = content_lower.count("<sitemap>")
+        # Count URLs in sitemap
+        url_count = 0
+        sitemap_count = 0
+        if tag == "urlset":
+            for child in root:
+                child_tag = child.tag
+                if "}" in child_tag:
+                    child_tag = child_tag.split("}", 1)[1]
+                if child_tag == "url":
+                    url_count += 1
+        elif tag == "sitemapindex":
+            for child in root:
+                child_tag = child.tag
+                if "}" in child_tag:
+                    child_tag = child_tag.split("}", 1)[1]
+                if child_tag == "sitemap":
+                    sitemap_count += 1
+
         total_entries = url_count + sitemap_count
 
         metrics_with_entries = (

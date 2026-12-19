@@ -6,7 +6,12 @@ from webgrade.rules.base import Rule, evidence_sample
 
 
 class NoopenerRule(Rule):
-    """Links with target=_blank have rel=noopener to prevent reverse tabnabbing."""
+    """Links with target=_blank have rel=noopener to prevent reverse tabnabbing.
+
+    Modern browsers (since ~2021) implicitly set noopener behavior for target=_blank
+    links even without explicit rel=noopener. However, explicit declaration is still
+    recommended for clarity and compatibility with older browsers.
+    """
 
     id = "best-practices.noopener"
     title = "Links with target=_blank use rel=noopener"
@@ -25,7 +30,11 @@ class NoopenerRule(Rule):
                 else:
                     rel_tokens = {r.lower() for r in rel.split()}
 
-            if "noopener" not in rel_tokens:
+            # Check for noopener or noreferrer (which implies noopener in modern browsers)
+            has_noopener = "noopener" in rel_tokens
+            has_noreferrer = "noreferrer" in rel_tokens
+
+            if not (has_noopener or has_noreferrer):
                 href = a.get("href", "")
                 issues.append(f'<a href="{href}" target="_blank">')
 
@@ -35,12 +44,14 @@ class NoopenerRule(Rule):
             return Finding.warn(
                 Message.of(
                     "best-practices.noopener.missing",
-                    "{count} link(s) with target=_blank are missing rel=noopener.",
+                    "{count} link(s) with target=_blank missing rel=noopener or rel=noreferrer.",
                     count=len(issues),
                 ),
                 recommendation=Message.of(
                     "best-practices.noopener.advice",
-                    'Add rel="noopener" (and optionally noreferrer) to all target="_blank" links.',
+                    'Add rel="noopener" (or rel="noreferrer" which implies noopener) to all '
+                    'target="_blank" links. Modern browsers implicitly set noopener behavior, '
+                    "but explicit declaration ensures compatibility and clarity.",
                 ),
                 metrics=metrics,
                 evidence=evidence_sample(issues),
@@ -49,7 +60,7 @@ class NoopenerRule(Rule):
         return Finding.passed(
             Message.of(
                 "best-practices.noopener.ok",
-                "All target=_blank links have rel=noopener.",
+                "All target=_blank links have rel=noopener or rel=noreferrer.",
             ),
             metrics=metrics,
         )

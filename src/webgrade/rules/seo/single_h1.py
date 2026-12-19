@@ -17,27 +17,30 @@ class SingleH1Rule(Rule):
         metrics = (Metric(name="h1_count", value=count, unit="count"),)
 
         if count == 0:
-            return Finding.fail(
+            return Finding.warn(
                 Message.of("seo.single-h1.missing", "The page has no <h1> element."),
                 recommendation=Message.of(
                     "seo.single-h1.advice-missing",
-                    "Add exactly one <h1> element describing the page's main topic.",
+                    "Add an <h1> element describing the page's main topic.",
                 ),
                 metrics=metrics,
             )
 
         if count > 1:
-            # Collect the text of each h1 for evidence
+            # Multiple H1s are allowed in HTML5 (sectioning elements), but
+            # a single main H1 is recommended for clarity and SEO.
+            # Treat as a contextual warning, not a failure.
             h1_texts = [" ".join(h.get_text().split()) for h in h1_tags]
             return Finding.warn(
                 Message.of(
                     "seo.single-h1.multiple",
-                    "The page has {count} <h1> elements; expected exactly one.",
+                    "The page has {count} <h1> elements; a single main heading is recommended.",
                     count=count,
                 ),
                 recommendation=Message.of(
                     "seo.single-h1.advice-multiple",
-                    "Use exactly one <h1> for the main heading; use <h2>-<h6> for subheadings.",
+                    "Consider using one <h1> for the main heading; use <h2>-<h6> for subheadings. "
+                    "Multiple H1s are valid in HTML5 when used with sectioning elements.",
                 ),
                 metrics=metrics,
                 evidence=tuple(h1_texts),

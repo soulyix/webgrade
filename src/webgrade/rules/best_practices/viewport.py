@@ -1,19 +1,15 @@
-"""Viewport rule: page must have a viewport meta tag that does not disable zoom."""
-
-import re
+"""Viewport rule: page must have a viewport meta tag with responsive settings."""
 
 from webgrade.context import AnalysisContext
 from webgrade.models import Category, Finding, Message, Metric
 from webgrade.rules.base import Rule
 
-_MAX_SCALE_PATTERN: re.Pattern[str] = re.compile(r"maximum-scale\s*=\s*([\d.]+)", re.IGNORECASE)
-
 
 class ViewportRule(Rule):
-    """Page has a viewport meta tag that permits zooming."""
+    """Page has a viewport meta tag with responsive settings (width=device-width)."""
 
     id = "best-practices.viewport"
-    title = "Page has a proper viewport meta tag"
+    title = "Page has a responsive viewport meta tag"
     category = Category.BEST_PRACTICES
     weight = 1.5
 
@@ -41,42 +37,7 @@ class ViewportRule(Rule):
                 metrics=metrics,
             )
 
-        # Check for user-scalable=no
-        if "user-scalable=no" in content_lower.replace(" ", ""):
-            return Finding.warn(
-                Message.of(
-                    "best-practices.viewport.disables-zoom",
-                    "The viewport meta tag disables zooming (user-scalable=no).",
-                ),
-                recommendation=Message.of(
-                    "best-practices.viewport.advice-user-scalable",
-                    "Remove user-scalable=no or set user-scalable=yes to allow zoom.",
-                ),
-                metrics=metrics,
-            )
-
-        # Check maximum-scale (ignore malformed values)
-        max_scale_match = _MAX_SCALE_PATTERN.search(content_lower)
-        if max_scale_match:
-            try:
-                max_scale = float(max_scale_match.group(1))
-                if max_scale < 1.0:
-                    return Finding.warn(
-                        Message.of(
-                            "best-practices.viewport.max-scale-low",
-                            "Viewport maximum-scale is {scale}, blocking zoom.",
-                            scale=max_scale,
-                        ),
-                        recommendation=Message.of(
-                            "best-practices.viewport.advice-max-scale",
-                            "Set maximum-scale to at least 1.0 or remove it.",
-                        ),
-                        metrics=metrics,
-                    )
-            except ValueError:
-                pass  # Ignore malformed maximum-scale values
-
-        # Check for width=device-width
+        # Check for width=device-width (responsive setting)
         has_width_device = "width=device-width" in content_lower.replace(" ", "")
 
         if not has_width_device:
@@ -95,7 +56,7 @@ class ViewportRule(Rule):
         return Finding.passed(
             Message.of(
                 "best-practices.viewport.ok",
-                "The viewport meta tag is properly configured.",
+                "The viewport meta tag sets width=device-width for responsive design.",
             ),
             metrics=metrics,
         )

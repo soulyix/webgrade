@@ -11,32 +11,38 @@ class OpenGraphRule(Rule):
     category = Category.SEO
     weight = 1.0
 
-    _REQUIRED_PROPERTIES: tuple[str, ...] = ("og:title", "og:type", "og:url", "og:description")
+    # og:description is optional per Open Graph spec; og:image is strongly recommended
+    _REQUIRED_PROPERTIES: tuple[str, ...] = ("og:title", "og:type", "og:url")
+    _RECOMMENDED_PROPERTIES: tuple[str, ...] = ("og:image", "og:description")
 
     def evaluate(self, ctx: AnalysisContext) -> Finding:
         found: dict[str, str] = {}
-        for prop in self._REQUIRED_PROPERTIES:
+        for prop in (*self._REQUIRED_PROPERTIES, *self._RECOMMENDED_PROPERTIES):
             tag = ctx.soup.select_one(f'meta[property="{prop}" i]')
             if tag and tag.get("content"):
                 found[prop] = " ".join(str(tag.get("content", "")).split())
 
-        missing = tuple(p for p in self._REQUIRED_PROPERTIES if p not in found)
+        missing_required = tuple(p for p in self._REQUIRED_PROPERTIES if p not in found)
+        has_image = "og:image" in found
+        has_description = "og:description" in found
+
         metrics = (
             Metric(name="og_tags_present", value=len(found), unit="count"),
-            Metric(name="og_tags_missing", value=len(missing), unit="count"),
+            Metric(name="og_tags_missing_required", value=len(missing_required), unit="count"),
+            Metric(name="og_has_image", value=has_image, unit="bool"),
+            Metric(name="og_has_description", value=has_description, unit="bool"),
         )
 
-        if missing:
+        if missing_required:
             return Finding.warn(
                 Message.of(
-                    "seo.open-graph.missing",
-                    "Missing Open Graph properties: {missing}",
-                    missing=", ".join(missing),
+                    "seo.open-graph.missing-required",
+                    "Missing required Open Graph properties: {missing}",
+                    missing=", ".join(missing_required),
                 ),
                 recommendation=Message.of(
-                    "seo.open-graph.advice-missing",
-                    "Add the required Open Graph meta tags: og:title, og:type, "
-                    "og:url, og:description.",
+                    "seo.open-graph.advice-missing-required",
+                    "Add the required Open Graph meta tags: og:title, og:type, og:url.",
                 ),
                 metrics=metrics,
                 evidence=tuple(found.values()) if found else (),
@@ -107,6 +113,8 @@ class OpenGraphRule(Rule):
         except Exception:
             pass  # If parsing fails, skip this check
 
+        # All required present and valid - PASS
+        # Missing og:image or og:description is reported in metrics but doesn't affect status
         return Finding.passed(
             Message.of("seo.open-graph.ok", "All required Open Graph tags are present."),
             metrics=metrics,

@@ -28,7 +28,7 @@ class RobotsTxtRule(Rule):
         )
 
         if robots is None:
-            return Finding.fail(
+            return Finding.warn(
                 Message.of(
                     "seo.robots-txt.unavailable",
                     "Could not fetch robots.txt (network error).",
@@ -41,7 +41,8 @@ class RobotsTxtRule(Rule):
             )
 
         if robots.status_code == 404:
-            return Finding.fail(
+            # Missing robots.txt is a recommendation, not a hard failure
+            return Finding.warn(
                 Message.of("seo.robots-txt.missing", "The site has no robots.txt (404)."),
                 recommendation=Message.of(
                     "seo.robots-txt.advice-missing",

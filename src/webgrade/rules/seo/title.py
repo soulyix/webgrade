@@ -28,17 +28,21 @@ class TitleRule(Rule):
             max_length=self._MAX_LENGTH,
         )
         if not text:
+            # Missing title is a failure (critical for SEO)
             return Finding.fail(
                 Message.of("seo.title.missing", "The page has no <title> or it is empty."),
                 recommendation=advice,
                 metrics=metrics,
             )
         if not self._MIN_LENGTH <= length <= self._MAX_LENGTH:
+            # Length out of range is a warning (heuristic)
             return Finding.warn(
                 Message.of(
                     "seo.title.length-out-of-range",
-                    "The title is {length} characters long.",
+                    "The title is {length} characters long (recommended: {min}-{max}).",
                     length=length,
+                    min=self._MIN_LENGTH,
+                    max=self._MAX_LENGTH,
                 ),
                 recommendation=advice,
                 metrics=metrics,

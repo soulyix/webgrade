@@ -18,7 +18,8 @@ class CanonicalRule(Rule):
         metrics = (Metric(name="canonical_present", value=bool(href), unit="bool"),)
 
         if not href:
-            return Finding.fail(
+            # Missing canonical is a recommendation, not a hard failure
+            return Finding.warn(
                 Message.of("seo.canonical.missing", "The page has no canonical link."),
                 recommendation=Message.of(
                     "seo.canonical.advice-missing",
@@ -44,6 +45,8 @@ class CanonicalRule(Rule):
             )
 
         # Check if canonical matches the final URL (normalized)
+        # A differing canonical is not necessarily wrong (e.g., parameterized URLs,
+        # AMP pages, paginated series). Treat as a warning to review.
         from urllib.parse import urlparse
 
         try:
@@ -66,12 +69,14 @@ class CanonicalRule(Rule):
                 return Finding.warn(
                     Message.of(
                         "seo.canonical.mismatch",
-                        "The canonical URL ({href}) does not match the page URL.",
+                        "The canonical URL ({href}) differs from the page URL.",
                         href=href,
                     ),
                     recommendation=Message.of(
                         "seo.canonical.advice-mismatch",
-                        "Ensure the canonical URL matches the page's actual URL.",
+                        "Review whether the canonical URL intentionally differs (e.g., for "
+                        "AMP, pagination, or parameter consolidation). If unintentional, "
+                        "align it with the page's actual URL.",
                     ),
                     metrics=metrics,
                     evidence=(href, ctx.final_url),

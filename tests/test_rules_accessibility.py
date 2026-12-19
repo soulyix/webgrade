@@ -253,12 +253,14 @@ def test_landmarks(html: str, status: Status) -> None:
 
 
 # --- ViewportRule tests ---
+# Note: width=device-width is now checked in best-practices.viewport
+# This rule only checks scaling/zoom accessibility issues
 
 
 @pytest.mark.parametrize(
     ("html", "status"),
     [
-        # PASS
+        # PASS: no zoom blocking
         (
             '<head><meta name="viewport" content="width=device-width, initial-scale=1"></head>',
             Status.PASS,
@@ -267,6 +269,14 @@ def test_landmarks(html: str, status: Status) -> None:
             '<head><meta name="viewport" content="width=device-width, '
             'initial-scale=1, user-scalable=yes"></head>',
             Status.PASS,
+        ),
+        (
+            '<head><meta name="viewport" content="initial-scale=1"></head>',
+            Status.PASS,  # no zoom blocking (width check is in best-practices)
+        ),
+        (
+            '<head><meta name="viewport" content="width=1024"></head>',
+            Status.PASS,  # no zoom blocking
         ),
         # FAIL: user-scalable=no
         (
@@ -278,17 +288,13 @@ def test_landmarks(html: str, status: Status) -> None:
             '<head><meta name="viewport" content="width=device-width, maximum-scale=0.5"></head>',
             Status.FAIL,
         ),
-        # WARN: missing width=device-width
-        (
-            '<head><meta name="viewport" content="initial-scale=1"></head>',
-            Status.WARN,
-        ),
-        (
-            '<head><meta name="viewport" content="width=1024"></head>',
-            Status.WARN,
-        ),
         # WARN: missing viewport
         ("<head><title>Test</title></head>", Status.WARN),
+        # FAIL: minimum-scale > 1 (prevents zoom out)
+        (
+            '<head><meta name="viewport" content="width=device-width, minimum-scale=2.0"></head>',
+            Status.WARN,
+        ),
     ],
 )
 def test_viewport(html: str, status: Status) -> None:

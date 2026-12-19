@@ -27,7 +27,8 @@ class MetaDescriptionRule(Rule):
             max_length=self._MAX,
         )
         if not content:
-            return Finding.fail(
+            # Missing meta description is a recommendation, not a hard failure
+            return Finding.warn(
                 Message.of("seo.meta-description.missing", "The page has no meta description."),
                 recommendation=advice,
                 metrics=metrics,
@@ -36,8 +37,10 @@ class MetaDescriptionRule(Rule):
             return Finding.warn(
                 Message.of(
                     "seo.meta-description.length-out-of-range",
-                    "The description is {length} characters long.",
+                    "The description is {length} characters long (recommended: {min}-{max}).",
                     length=len(content),
+                    min=self._MIN,
+                    max=self._MAX,
                 ),
                 recommendation=advice,
                 metrics=metrics,

@@ -459,46 +459,29 @@ def test_best_practices_viewport() -> None:
     html_no_viewport = "<!doctype html><html><head><title>T</title></head><body></body></html>"
     assert rule.evaluate(make_ctx(html_no_viewport)).status is Status.FAIL
 
-    html_no_zoom = (
+    html_no_device_width = (
+        '<!doctype html><html><head><meta name="viewport" '
+        'content="initial-scale=1"><title>T</title></head><body></body></html>'
+    )
+    finding = rule.evaluate(make_ctx(html_no_device_width))
+    assert finding.status is Status.WARN
+    assert finding.message.code == "best-practices.viewport.no-device-width"
+
+    # Scaling issues are now tested in accessibility tests
+    html_user_scalable_no = (
         '<!doctype html><html><head><meta name="viewport" '
         'content="width=device-width, user-scalable=no"><title>T</title></head>'
         "<body></body></html>"
     )
-    assert rule.evaluate(make_ctx(html_no_zoom)).status is Status.WARN
+    # best-practices viewport only checks width=device-width, scaling is in accessibility
+    assert rule.evaluate(make_ctx(html_user_scalable_no)).status is Status.PASS
 
     html_max_scale = (
         '<!doctype html><html><head><meta name="viewport" '
         'content="width=device-width, maximum-scale=0.5"><title>T</title></head>'
         "<body></body></html>"
     )
-    assert rule.evaluate(make_ctx(html_max_scale)).status is Status.WARN
-
-    html_no_device_width = (
-        '<!doctype html><html><head><meta name="viewport" '
-        'content="initial-scale=1"><title>T</title></head><body></body></html>'
-    )
-    assert rule.evaluate(make_ctx(html_no_device_width)).status is Status.WARN
-
-    # Malformed maximum-scale should not crash and should not trigger max-scale warning
-    html_malformed_max_scale = (
-        '<!doctype html><html><head><meta name="viewport" '
-        'content="initial-scale=1, maximum-scale=not-a-number"><title>T</title></head>'
-        "<body></body></html>"
-    )
-    finding = rule.evaluate(make_ctx(html_malformed_max_scale))
-    # Should not FAIL/ERROR due to parsing, should WARN about missing device-width only
-    assert finding.status is Status.WARN
-    assert finding.message.code == "best-practices.viewport.no-device-width"
-
-    # Malformed maximum-scale with width=device-width should PASS (no max-scale warning)
-    html_malformed_max_scale_with_width = (
-        '<!doctype html><html><head><meta name="viewport" '
-        'content="width=device-width, maximum-scale=not-a-number"><title>T</title></head>'
-        "<body></body></html>"
-    )
-    finding = rule.evaluate(make_ctx(html_malformed_max_scale_with_width))
-    assert finding.status is Status.PASS
-    assert finding.message.code == "best-practices.viewport.ok"
+    assert rule.evaluate(make_ctx(html_max_scale)).status is Status.PASS
 
 
 @pytest.mark.parametrize(
@@ -565,7 +548,8 @@ def test_best_practices_noopener() -> None:
         '<body><a href="https://example.com" target="_blank" rel="noreferrer">link</a>'
         "</body></html>"
     )
-    assert rule.evaluate(make_ctx(html_noreferrer)).status is Status.WARN  # needs noopener
+    # noreferrer implies noopener in modern browsers
+    assert rule.evaluate(make_ctx(html_noreferrer)).status is Status.PASS
 
     html_both = (
         "<!doctype html><html><head><title>T</title></head>"

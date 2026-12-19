@@ -18,7 +18,7 @@ from webgrade.rules.seo.title import TitleRule
 
 
 def _page(body: str, head: str = "") -> str:
-    return f"<html><head>{head}</head><body>{body}</body></html>"
+    return f"<html><head>{head}</head><body>{body}</html>"
 
 
 # --- MetaDescriptionRule tests ---
@@ -34,9 +34,9 @@ def _page(body: str, head: str = "") -> str:
         ),
         ('<meta name="description" content="Short">', Status.WARN),
         ('<meta name="description" content="' + "x" * 200 + '">', Status.WARN),
-        ('<meta name="description" content="">', Status.FAIL),
-        ("", Status.FAIL),
-        ("<title>Only title</title>", Status.FAIL),
+        ('<meta name="description" content="">', Status.WARN),  # empty content -> WARN
+        ("", Status.WARN),  # missing -> WARN (contextual recommendation)
+        ("<title>Only title</title>", Status.WARN),
     ],
 )
 def test_seo_meta_description(head: str, status: Status) -> None:
@@ -69,19 +69,19 @@ def test_meta_description_metrics() -> None:
         (
             '<link rel="canonical" href="https://example.com/page">',
             "https://example.com/other",
-            Status.WARN,
+            Status.WARN,  # mismatch -> WARN
         ),
         (
             '<link rel="canonical" href="/relative">',
             "https://example.com/page",
-            Status.WARN,
+            Status.WARN,  # relative URL -> WARN
         ),
         (
             '<link rel="canonical" href="">',
             "https://example.com/page",
-            Status.FAIL,
+            Status.WARN,  # empty href -> WARN (not FAIL)
         ),
-        ("", "https://example.com/page", Status.FAIL),
+        ("", "https://example.com/page", Status.WARN),  # missing -> WARN (contextual)
     ],
 )
 def test_seo_canonical(head: str, url: str, status: Status) -> None:
@@ -105,9 +105,9 @@ def test_canonical_metrics_and_evidence() -> None:
         ("<h1>Main Heading</h1>", Status.PASS),
         ("<h1>  Spaced  Heading  </h1>", Status.PASS),
         ("<h1></h1>", Status.WARN),
-        ("<h2>Only h2</h2>", Status.FAIL),
-        ("<h1>First</h1><h1>Second</h1>", Status.WARN),
-        ("", Status.FAIL),
+        ("<h2>Only h2</h2>", Status.WARN),  # missing H1 -> WARN (contextual)
+        ("<h1>First</h1><h1>Second</h1>", Status.WARN),  # multiple -> WARN
+        ("", Status.WARN),  # no H1 -> WARN
         ("<h1>One</h1><h2>Two</h2><h3>Three</h3>", Status.PASS),
     ],
 )
@@ -131,8 +131,8 @@ def test_single_h1_evidence() -> None:
     [
         ("", Status.PASS),  # no tag = indexable by default
         ('<meta name="robots" content="index, follow">', Status.PASS),
-        ('<meta name="robots" content="noindex">', Status.FAIL),
-        ('<meta name="robots" content="noindex, nofollow">', Status.FAIL),
+        ('<meta name="robots" content="noindex">', Status.WARN),  # noindex -> WARN (review)
+        ('<meta name="robots" content="noindex, nofollow">', Status.WARN),
         ('<meta name="robots" content="nofollow">', Status.WARN),
         ('<meta name="robots" content="noarchive">', Status.WARN),
         ('<meta name="robots" content="nosnippet">', Status.WARN),
@@ -152,6 +152,7 @@ def test_meta_robots_metrics() -> None:
 
 
 # --- OpenGraphRule tests ---
+# og:description is now optional, og:image is recommended
 
 
 @pytest.mark.parametrize(
@@ -173,6 +174,19 @@ def test_meta_robots_metrics() -> None:
         ),
         (
             '<meta property="og:title" content="Title">'
+            '<meta property="og:type" content="website">'
+            '<meta property="og:url" content="https://example.com/">',
+            Status.PASS,  # og:description optional
+        ),
+        (
+            '<meta property="og:title" content="Title">'
+            '<meta property="og:type" content="website">'
+            '<meta property="og:url" content="https://example.com/">'
+            '<meta property="og:image" content="https://example.com/img.png">',
+            Status.PASS,  # og:image present, og:description optional
+        ),
+        (
+            '<meta property="og:title" content="Title">'
             '<meta property="og:type" content="invalid-type">'
             '<meta property="og:url" content="https://example.com/">'
             '<meta property="og:description" content="Description">',
@@ -187,9 +201,9 @@ def test_meta_robots_metrics() -> None:
         ),
         (
             '<meta property="og:title" content="Title"><meta property="og:type" content="website">',
-            Status.WARN,  # missing og:url and og:description
+            Status.WARN,  # missing og:url (required)
         ),
-        ("", Status.WARN),  # all missing
+        ("", Status.WARN),  # all required missing
     ],
 )
 def test_seo_open_graph(head: str, status: Status) -> None:
@@ -209,8 +223,12 @@ def test_open_graph_metrics() -> None:
     finding = OpenGraphRule().evaluate(make_ctx(_page("", head)))
     assert finding.metrics[0].name == "og_tags_present"
     assert finding.metrics[0].value == 4
-    assert finding.metrics[1].name == "og_tags_missing"
+    assert finding.metrics[1].name == "og_tags_missing_required"
     assert finding.metrics[1].value == 0
+    assert finding.metrics[2].name == "og_has_image"
+    assert finding.metrics[2].value is False  # no og:image
+    assert finding.metrics[3].name == "og_has_description"
+    assert finding.metrics[3].value is True  # og:description present
 
 
 # --- RobotsTxtRule tests ---
@@ -230,7 +248,7 @@ def test_robots_txt_missing_404() -> None:
         engine = AnalysisEngine(build_default_registry(), fetcher, AnalysisConfig())
         report = await engine.analyze("https://example.com/")
         result = next(r for r in report.results if r.rule_id == "seo.robots-txt")
-        assert result.status is Status.FAIL
+        assert result.status is Status.WARN  # missing -> WARN (contextual)
         assert result.message.code == "seo.robots-txt.missing"
 
     asyncio.run(run())
@@ -296,7 +314,7 @@ def test_sitemap_xml_missing_404() -> None:
         engine = AnalysisEngine(build_default_registry(), fetcher, AnalysisConfig())
         report = await engine.analyze("https://example.com/")
         result = next(r for r in report.results if r.rule_id == "seo.sitemap-xml")
-        assert result.status is Status.FAIL
+        assert result.status is Status.WARN  # missing -> WARN (contextual)
         assert result.message.code == "seo.sitemap-xml.missing"
 
     asyncio.run(run())
@@ -377,7 +395,72 @@ def test_sitemap_xml_invalid() -> None:
         report = await engine.analyze("https://example.com/")
         result = next(r for r in report.results if r.rule_id == "seo.sitemap-xml")
         assert result.status is Status.WARN
-        assert result.message.code == "seo.sitemap-xml.invalid"
+        assert result.message.code == "seo.sitemap-xml.invalid-root"
+
+    asyncio.run(run())
+
+
+def test_sitemap_xml_valid_with_namespace() -> None:
+    """Test sitemap with namespace is parsed correctly."""
+    page = make_page(GOOD_HTML, url="https://example.com/")
+    sitemap_content = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        "<url><loc>https://example.com/</loc></url>"
+        "</urlset>"
+    )
+    sitemap_page = make_page(
+        sitemap_content,
+        url="https://example.com/sitemap.xml",
+        content_type="application/xml",
+    )
+    fetcher = FakeFetcher(
+        {
+            "https://example.com/": page,
+            "https://example.com/sitemap.xml": sitemap_page,
+        }
+    )
+
+    async def run() -> None:
+        engine = AnalysisEngine(build_default_registry(), fetcher, AnalysisConfig())
+        report = await engine.analyze("https://example.com/")
+        result = next(r for r in report.results if r.rule_id == "seo.sitemap-xml")
+        assert result.status is Status.PASS
+        metrics = {m.name: m.value for m in result.metrics}
+        assert metrics["sitemap_entries"] == 1
+
+    asyncio.run(run())
+
+
+def test_sitemap_xml_sitemapindex() -> None:
+    """Test sitemapindex is parsed correctly."""
+    page = make_page(GOOD_HTML, url="https://example.com/")
+    sitemap_content = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        "<sitemap><loc>https://example.com/sitemap1.xml</loc></sitemap>"
+        "<sitemap><loc>https://example.com/sitemap2.xml</loc></sitemap>"
+        "</sitemapindex>"
+    )
+    sitemap_page = make_page(
+        sitemap_content,
+        url="https://example.com/sitemap.xml",
+        content_type="application/xml",
+    )
+    fetcher = FakeFetcher(
+        {
+            "https://example.com/": page,
+            "https://example.com/sitemap.xml": sitemap_page,
+        }
+    )
+
+    async def run() -> None:
+        engine = AnalysisEngine(build_default_registry(), fetcher, AnalysisConfig())
+        report = await engine.analyze("https://example.com/")
+        result = next(r for r in report.results if r.rule_id == "seo.sitemap-xml")
+        assert result.status is Status.PASS
+        metrics = {m.name: m.value for m in result.metrics}
+        assert metrics["sitemap_entries"] == 2
 
     asyncio.run(run())
 

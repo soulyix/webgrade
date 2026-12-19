@@ -1,5 +1,7 @@
 """Check that viewport meta tag doesn't block zoom."""
 
+import re
+
 from webgrade.context import AnalysisContext
 from webgrade.models import Category, Finding, Message, Metric
 from webgrade.rules.base import Rule
@@ -16,10 +18,12 @@ class ViewportRule(Rule):
     def evaluate(self, ctx: AnalysisContext) -> Finding:
         viewport_meta = ctx.soup.find("meta", attrs={"name": "viewport"})
         if not viewport_meta:
+            # Missing viewport is also checked in best-practices.viewport
+            # Here we just note it for accessibility context
             return Finding.warn(
                 Message.of(
                     "accessibility.viewport.missing",
-                    "No viewport meta tag found.",
+                    "No viewport meta tag found (page may not scale properly on mobile).",
                 ),
                 recommendation=Message.of(
                     "accessibility.viewport.advice-missing",
@@ -29,10 +33,11 @@ class ViewportRule(Rule):
             )
 
         content = str(viewport_meta.get("content", "")).lower()
+        content_compact = content.replace(" ", "")
         metrics = (Metric(name="has_viewport", value=True),)
 
-        # Check for user-scalable=no or maximum-scale < 1
-        if "user-scalable=no" in content.replace(" ", ""):
+        # Check for user-scalable=no
+        if "user-scalable=no" in content_compact:
             return Finding.fail(
                 Message.of(
                     "accessibility.viewport.user-scalable-no",
@@ -47,8 +52,6 @@ class ViewportRule(Rule):
             )
 
         # Check maximum-scale
-        import re
-
         max_scale_match = re.search(r"maximum-scale\s*=\s*([\d.]+)", content)
         if max_scale_match:
             try:
@@ -68,22 +71,29 @@ class ViewportRule(Rule):
                         evidence=(content,),
                     )
             except ValueError:
-                pass
+                pass  # Ignore malformed maximum-scale values
 
-        # Check for width=device-width (best practice)
-        if "width=device-width" not in content.replace(" ", ""):
-            return Finding.warn(
-                Message.of(
-                    "accessibility.viewport.no-device-width",
-                    "Viewport does not set width=device-width.",
-                ),
-                recommendation=Message.of(
-                    "accessibility.viewport.advice-device-width",
-                    'Use content="width=device-width, initial-scale=1".',
-                ),
-                metrics=metrics,
-                evidence=(content,),
-            )
+        # Check minimum-scale (can also block zoom if > 1)
+        min_scale_match = re.search(r"minimum-scale\s*=\s*([\d.]+)", content)
+        if min_scale_match:
+            try:
+                min_scale = float(min_scale_match.group(1))
+                if min_scale > 1.0:
+                    return Finding.warn(
+                        Message.of(
+                            "accessibility.viewport.min-scale-high",
+                            "Viewport minimum-scale is {scale}, preventing zoom out.",
+                            scale=min_scale,
+                        ),
+                        recommendation=Message.of(
+                            "accessibility.viewport.advice-min-scale",
+                            "Set minimum-scale to 1.0 or remove it.",
+                        ),
+                        metrics=metrics,
+                        evidence=(content,),
+                    )
+            except ValueError:
+                pass
 
         return Finding.passed(
             Message.of(
