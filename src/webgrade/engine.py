@@ -1,0 +1,183 @@
+"""Analysis Engine: orchestrates fetch -> context -> rules -> scoring -> Report.
+
+The whole run is bounded by ``AnalysisConfig.deadline_s``. Network timeouts and the request
+budget remain the fetcher's responsibility.
+
+Depends only on contracts (``Fetcher``, ``RuleRegistry``); knows nothing about the CLI,
+the concrete HTTP client, or report formats.
+"""
+
+import asyncio
+import logging
+import time
+from collections.abc import Sequence
+from datetime import UTC, datetime
+
+from webgrade import __version__
+from webgrade.config import AnalysisConfig
+from webgrade.context import AnalysisContext
+from webgrade.errors import AnalysisTimeoutError, FetchError, UnsupportedContentError
+from webgrade.models import (
+    Finding,
+    Message,
+    PageInfo,
+    Report,
+    ResourceKind,
+    RuleResult,
+    Status,
+)
+from webgrade.rules.base import Rule
+from webgrade.rules.registry import RuleRegistry
+from webgrade.scoring import ScoringEngine
+from webgrade.source import Fetcher, FetchResult
+from webgrade.url import normalize_url, origin
+
+logger = logging.getLogger(__name__)
+
+
+class AnalysisEngine:
+    def __init__(
+        self,
+        registry: RuleRegistry,
+        fetcher: Fetcher,
+        config: AnalysisConfig | None = None,
+        scoring: ScoringEngine | None = None,
+    ) -> None:
+        self._registry = registry
+        self._fetcher = fetcher
+        self._config = config if config is not None else AnalysisConfig()
+        self._scoring = scoring if scoring is not None else ScoringEngine(self._config.scoring)
+
+    async def analyze(self, url: str) -> Report:
+        cfg = self._config
+        requested = normalize_url(url, allow_private_hosts=cfg.http.allow_private_hosts)
+        rules = self._registry.select(cfg.only_categories)
+        logger.debug("selected %d rule(s)", len(rules))
+
+        loop = asyncio.get_running_loop()
+        deadline_at = loop.time() + cfg.deadline_s
+        try:
+            async with asyncio.timeout_at(deadline_at):
+                return await self._analyze(requested, rules, deadline_at)
+        except TimeoutError as exc:
+            if loop.time() < deadline_at:
+                raise  # not our deadline
+            raise _deadline_error(cfg.deadline_s) from exc
+
+    async def _analyze(self, requested: str, rules: Sequence[Rule], deadline_at: float) -> Report:
+        page = await self._fetcher.fetch(requested)
+        if not page.is_html:
+            raise UnsupportedContentError(
+                f"Expected an HTML page, but the server returned '{page.media_type}'"
+            )
+
+        warnings: list[Message] = []
+        if page.status_code >= 400:
+            warnings.append(
+                Message.of(
+                    "engine.http-status",
+                    "Page responded with HTTP {status_code}.",
+                    status_code=page.status_code,
+                )
+            )
+        resources = await self._fetch_resources(page, rules, warnings)
+
+        ctx = AnalysisContext(page, resources)
+        loop = asyncio.get_running_loop()
+        results: list[RuleResult] = []
+        for rule in rules:
+            if loop.time() >= deadline_at:  # a running rule cannot be interrupted
+                raise _deadline_error(self._config.deadline_s)
+            results.append(_run_rule(rule, ctx))
+        return Report(
+            tool_version=__version__,
+            generated_at=datetime.now(UTC),
+            page=PageInfo(
+                requested_url=page.requested_url,
+                final_url=page.final_url,
+                status_code=page.status_code,
+                content_type=page.header("content-type"),
+                size_bytes=len(page.body),
+                transfer_bytes=page.transfer_bytes,
+                headers_ms=page.headers_ms,
+                total_ms=page.total_ms,
+                redirect_chain=page.redirect_chain,
+            ),
+            score=self._scoring.score(results),
+            results=tuple(results),
+            warnings=tuple(warnings),
+        )
+
+    async def _fetch_resources(
+        self, page: FetchResult, rules: Sequence[Rule], warnings: list[Message]
+    ) -> dict[ResourceKind, FetchResult]:
+        kinds = sorted({kind for rule in rules for kind in rule.required_resources})
+        if not kinds:
+            return {}
+        base = origin(page.final_url)
+
+        async def load(kind: ResourceKind) -> tuple[FetchResult | None, Message | None]:
+            try:
+                return await self._fetcher.fetch(base + kind.path), None
+            except FetchError as exc:  # auxiliary resources are best-effort
+                return None, Message.of(
+                    "engine.resource-unavailable",
+                    "Could not fetch {resource}: {reason}",
+                    resource=kind.value,
+                    reason=str(exc),
+                )
+
+        outcomes = await asyncio.gather(*(load(kind) for kind in kinds))
+        resources: dict[ResourceKind, FetchResult] = {}
+        for kind, (result, error) in zip(kinds, outcomes, strict=True):
+            if result is not None:
+                resources[kind] = result
+            if error is not None:
+                warnings.append(error)
+        return resources
+
+
+def _deadline_error(deadline_s: float) -> AnalysisTimeoutError:
+    return AnalysisTimeoutError(f"Analysis exceeded the overall deadline of {deadline_s:g}s")
+
+
+def _check_codes(rule: Rule, finding: Finding) -> None:
+    """Message codes are namespaced by rule id so translation catalogs stay unambiguous."""
+    prefix = f"{rule.id}."
+    for message in (finding.message, finding.recommendation):
+        if message is not None and not message.code.startswith(prefix):
+            raise ValueError(f"message code '{message.code}' must start with '{prefix}'")
+
+
+def _run_rule(rule: Rule, ctx: AnalysisContext) -> RuleResult:
+    started = time.perf_counter()
+    try:
+        finding = rule.evaluate(ctx)
+        if not isinstance(finding, Finding):
+            raise TypeError(f"evaluate() must return Finding, got {type(finding).__name__}")
+        _check_codes(rule, finding)
+    except Exception as exc:  # a faulty rule must never abort the analysis
+        logger.debug("rule %s crashed", rule.id, exc_info=True)
+        finding = Finding(
+            status=Status.ERROR,
+            message=Message.of(
+                "engine.rule-error",
+                "Rule crashed: {error_type}: {detail}",
+                error_type=type(exc).__name__,
+                detail=str(exc),
+            ),
+        )
+    duration_ms = round((time.perf_counter() - started) * 1000, 3)
+    logger.debug("rule %s -> %s (%.3f ms)", rule.id, finding.status.value, duration_ms)
+    return RuleResult(
+        rule_id=rule.id,
+        title=rule.title,
+        category=rule.category,
+        weight=rule.weight,
+        status=finding.status,
+        message=finding.message,
+        recommendation=finding.recommendation,
+        metrics=finding.metrics,
+        evidence=finding.evidence,
+        duration_ms=duration_ms,
+    )

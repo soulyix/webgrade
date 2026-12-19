@@ -1,0 +1,278 @@
+from typing import ClassVar
+
+import pytest
+
+from helpers import FakeFetcher, make_page
+from webgrade.config import AnalysisConfig, HttpConfig
+from webgrade.context import AnalysisContext
+from webgrade.engine import AnalysisEngine
+from webgrade.errors import InvalidUrlError, UnsupportedContentError
+from webgrade.models import Category, Finding, Message, ResourceKind, Status
+from webgrade.rules.base import Rule
+from webgrade.rules.builtin import build_default_registry
+from webgrade.rules.registry import RuleRegistry
+
+URL = "https://example.com/"
+
+
+class _Seen(Rule):
+    """Records the soup object it was given."""
+
+    id = "seo.seen"
+    title = "Seen"
+    category = Category.SEO
+    seen: ClassVar[list[int]] = []
+
+    def evaluate(self, ctx: AnalysisContext) -> Finding:
+        self.seen.append(id(ctx.soup))
+        return Finding.passed(Message.of(f"{self.id}.ok", "ok"))
+
+
+class _Crash(Rule):
+    id = "seo.crash"
+    title = "Crash"
+    category = Category.SEO
+
+    def evaluate(self, ctx: AnalysisContext) -> Finding:
+        raise RuntimeError("boom")
+
+
+class _WrongType(Rule):
+    id = "seo.wrong-type"
+    title = "Wrong type"
+    category = Category.SEO
+
+    def evaluate(self, ctx: AnalysisContext) -> Finding:
+        return "not a finding"  # type: ignore[return-value]
+
+
+class _NeedsRobots(Rule):
+    id = "seo.robots"
+    title = "Robots"
+    category = Category.SEO
+    required_resources = frozenset({ResourceKind.ROBOTS_TXT})
+
+    def evaluate(self, ctx: AnalysisContext) -> Finding:
+        robots = ctx.resource(ResourceKind.ROBOTS_TXT)
+        if robots is None:
+            return Finding.skip(Message.of("seo.robots.unavailable", "robots.txt unavailable"))
+        return Finding.passed(
+            Message.of("seo.robots.ok", "robots.txt: HTTP {status}", status=robots.status_code)
+        )
+
+
+def _engine(rules: list[Rule], fetcher: FakeFetcher, **cfg: object) -> AnalysisEngine:
+    return AnalysisEngine(RuleRegistry(rules), fetcher, AnalysisConfig(**cfg))
+
+
+async def test_full_run_with_default_rules() -> None:
+    fetcher = FakeFetcher({URL: make_page()})
+    report = await AnalysisEngine(build_default_registry(), fetcher).analyze("example.com")
+    assert fetcher.calls == [URL]  # exactly one request: rules never fetch
+    assert [r.rule_id for r in report.results] == sorted(r.rule_id for r in report.results)
+    assert {r.category for r in report.results} == set(Category)
+    assert report.score.overall is not None
+    assert report.page.status_code == 200
+    assert report.generated_at.tzinfo is not None
+
+
+async def test_context_is_parsed_once_and_shared(monkeypatch: pytest.MonkeyPatch) -> None:
+    from bs4 import BeautifulSoup
+
+    import webgrade.context as context_module
+
+    builds: list[int] = []
+    original = BeautifulSoup
+
+    def counting(*args: object, **kwargs: object) -> object:
+        builds.append(1)
+        return original(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(context_module, "BeautifulSoup", counting)
+    _Seen.seen.clear()
+    rules = [type(f"S{i}", (_Seen,), {"id": f"seo.seen-{i}"})() for i in range(4)]
+    await _engine(rules, FakeFetcher({URL: make_page()})).analyze(URL)
+    assert len(builds) == 1
+    assert len(set(_Seen.seen)) == 1
+
+
+async def test_crashing_and_misbehaving_rules_become_error_results() -> None:
+    engine = _engine([_Crash(), _WrongType(), _Seen()], FakeFetcher({URL: make_page()}))
+    report = await engine.analyze(URL)
+    by_id = {r.rule_id: r for r in report.results}
+    assert by_id["seo.crash"].status is Status.ERROR
+    assert by_id["seo.crash"].message.code == "engine.rule-error"
+    assert "RuntimeError: boom" in by_id["seo.crash"].message.text
+    assert by_id["seo.crash"].message.params["error_type"] == "RuntimeError"
+    assert by_id["seo.wrong-type"].status is Status.ERROR
+    assert by_id["seo.seen"].status is Status.PASS
+    assert report.score.categories[0].score == 100.0  # ERROR excluded by default
+    assert report.score.categories[0].counts[Status.ERROR] == 2
+
+
+async def test_only_categories_filter() -> None:
+    fetcher = FakeFetcher({URL: make_page()})
+    report = await AnalysisEngine(
+        build_default_registry(),
+        fetcher,
+        AnalysisConfig(only_categories=frozenset({Category.SEO})),
+    ).analyze(URL)
+    assert [r.rule_id for r in report.results] == ["seo.title"]
+    assert [c.category for c in report.score.categories] == [Category.SEO]
+
+
+async def test_required_resources_are_prefetched_by_engine() -> None:
+    robots = make_page(
+        "User-agent: *", url="https://example.com/robots.txt", content_type="text/plain"
+    )
+    fetcher = FakeFetcher({URL: make_page(), "https://example.com/robots.txt": robots})
+    report = await _engine([_NeedsRobots()], fetcher).analyze(URL)
+    assert fetcher.calls == [URL, "https://example.com/robots.txt"]
+    assert report.results[0].status is Status.PASS
+
+
+async def test_resource_failure_is_a_warning_not_an_error() -> None:
+    report = await _engine([_NeedsRobots()], FakeFetcher({URL: make_page()})).analyze(URL)
+    assert report.results[0].status is Status.SKIP
+    assert [w.code for w in report.warnings] == ["engine.resource-unavailable"]
+    assert report.warnings[0].params["resource"] == "robots.txt"
+
+
+async def test_resources_not_fetched_when_no_rule_needs_them() -> None:
+    fetcher = FakeFetcher({URL: make_page()})
+    await _engine([_Seen()], fetcher).analyze(URL)
+    assert fetcher.calls == [URL]
+
+
+async def test_non_html_page_is_rejected() -> None:
+    page = make_page("{}", content_type="application/json")
+    with pytest.raises(UnsupportedContentError):
+        await _engine([_Seen()], FakeFetcher({URL: page})).analyze(URL)
+
+
+async def test_invalid_url_is_rejected_before_any_request() -> None:
+    fetcher = FakeFetcher({})
+    with pytest.raises(InvalidUrlError):
+        await _engine([_Seen()], fetcher).analyze("ftp://example.com")
+    with pytest.raises(InvalidUrlError):
+        await _engine([_Seen()], fetcher).analyze("http://127.0.0.1/")
+    assert fetcher.calls == []
+
+
+async def test_http_error_status_is_analyzed_with_warning() -> None:
+    report = await _engine([_Seen()], FakeFetcher({URL: make_page(status=404)})).analyze(URL)
+    assert report.page.status_code == 404
+    assert [w.code for w in report.warnings] == ["engine.http-status"]
+    assert report.warnings[0].params["status_code"] == 404
+
+
+async def test_private_hosts_allowed_through_config() -> None:
+    url = "http://127.0.0.1:8000/"
+    cfg = AnalysisConfig(http=HttpConfig(allow_private_hosts=True))
+    report = await AnalysisEngine(
+        RuleRegistry([_Seen()]), FakeFetcher({url: make_page(url=url)}), cfg
+    ).analyze(url)
+    assert report.page.final_url == url
+
+
+# ---- overall deadline -----------------------------------------------------------------------
+class _SlowFetcher:
+    async def fetch(self, url: str):  # type: ignore[no-untyped-def]
+        import asyncio
+
+        await asyncio.sleep(5)
+
+
+async def test_deadline_interrupts_a_slow_fetch() -> None:
+    import time
+
+    from webgrade.errors import AnalysisTimeoutError
+
+    engine = AnalysisEngine(RuleRegistry([_Seen()]), _SlowFetcher(), AnalysisConfig(deadline_s=0.1))
+    started = time.monotonic()
+    with pytest.raises(AnalysisTimeoutError, match="deadline"):
+        await engine.analyze(URL)
+    assert time.monotonic() - started < 2
+
+
+async def test_deadline_is_checked_between_rules() -> None:
+    import time
+
+    from webgrade.errors import AnalysisTimeoutError
+
+    class Slow(_Seen):
+        id = "seo.a-slow"
+
+        def evaluate(self, ctx: AnalysisContext) -> Finding:
+            time.sleep(0.2)  # CPU-bound rule: cannot be interrupted, only followed by a check
+            return Finding.passed(Message.of("seo.a-slow.ok", "ok"))
+
+    ran: list[str] = []
+
+    class After(_Seen):
+        id = "seo.b-after"
+
+        def evaluate(self, ctx: AnalysisContext) -> Finding:
+            ran.append(self.id)
+            return Finding.passed(Message.of("seo.b-after.ok", "ok"))
+
+    engine = AnalysisEngine(
+        RuleRegistry([Slow(), After()]),
+        FakeFetcher({URL: make_page()}),
+        AnalysisConfig(deadline_s=0.1),
+    )
+    with pytest.raises(AnalysisTimeoutError):
+        await engine.analyze(URL)
+    assert ran == []
+
+
+async def test_generous_deadline_does_not_interfere() -> None:
+    report = await _engine([_Seen()], FakeFetcher({URL: make_page()}), deadline_s=60).analyze(URL)
+    assert report.results[0].status is Status.PASS
+
+
+async def test_fetcher_timeout_is_not_mistaken_for_the_deadline() -> None:
+    from webgrade.errors import AnalysisTimeoutError, FetchTimeoutError
+
+    class Timeouts:
+        async def fetch(self, url: str):  # type: ignore[no-untyped-def]
+            raise FetchTimeoutError("socket timed out")
+
+    engine = AnalysisEngine(RuleRegistry([_Seen()]), Timeouts(), AnalysisConfig(deadline_s=30))
+    with pytest.raises(FetchTimeoutError) as info:
+        await engine.analyze(URL)
+    assert not isinstance(info.value, AnalysisTimeoutError)
+
+
+# ---- message-code enforcement ---------------------------------------------------------------
+async def test_rule_with_foreign_message_code_becomes_error_result() -> None:
+    class Wrong(_Seen):
+        id = "seo.wrong-code"
+
+        def evaluate(self, ctx: AnalysisContext) -> Finding:
+            return Finding.passed(Message.of("seo.other.ok", "ok"))
+
+    report = await _engine([Wrong()], FakeFetcher({URL: make_page()})).analyze(URL)
+    assert report.results[0].status is Status.ERROR
+    assert "must start with 'seo.wrong-code.'" in report.results[0].message.text
+
+
+async def test_recommendation_code_is_also_namespaced() -> None:
+    class Wrong(_Seen):
+        id = "seo.wrong-rec"
+
+        def evaluate(self, ctx: AnalysisContext) -> Finding:
+            return Finding.warn(
+                Message.of("seo.wrong-rec.warn", "w"),
+                recommendation=Message.of("elsewhere.advice", "r"),
+            )
+
+    report = await _engine([Wrong()], FakeFetcher({URL: make_page()})).analyze(URL)
+    assert report.results[0].status is Status.ERROR
+
+
+async def test_page_info_has_split_timings() -> None:
+    report = await _engine([_Seen()], FakeFetcher({URL: make_page()})).analyze(URL)
+    assert report.page.headers_ms == 1.0
+    assert report.page.total_ms == 2.0
+    assert "elapsed_ms" not in report.page.model_dump()

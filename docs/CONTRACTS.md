@@ -1,0 +1,90 @@
+# Contracts
+
+Source of truth is the code; this is the summary. Change both together.
+
+## Enums (`models.py`)
+- `Status`: `PASS WARN FAIL SKIP ERROR`. Rules may return PASS/WARN/FAIL/SKIP (SKIP = not applicable). ERROR is produced only by the engine when a rule crashes or returns a non-`Finding`.
+- `Category` (value = id prefix = `--only` value): `seo`, `accessibility`, `performance`, `security` ("Security Headers"), `best-practices`. `Category.display_name` for UI.
+- `ResourceKind`: `robots.txt`, `sitemap.xml` (`.path` = `/robots.txt`...).
+
+## Message (localization contract, `models.py`)
+```python
+Message(code: str, text: str, params: Mapping[str, int|float|str|bool])   # frozen, params immutable
+Message.of("seo.title.length-out-of-range", "The title is {length} characters long.", length=7)
+```
+- `code`: stable, lowercase `area.slug[.slug]` (`[a-z0-9-]` segments). **Rule messages must start with the rule id + "."**; engine messages use `engine.*` (`engine.rule-error`, `engine.http-status`, `engine.resource-unavailable`). The engine turns a rule result with a foreign code into an `ERROR` result.
+- `Message.of(code, template, /, **params)`: placeholders are plain identifiers (format specs like `{x:.1f}` allowed) and must equal the param names exactly; `text = template.format(**params)`.
+- `code` and `template` must be **string literals** (checked by `tests/test_messages.py`); one code ⇒ one template. Changing a template's meaning or placeholders ⇒ new code. Never reuse a retired code.
+- Params are the only variable parts: numbers, ids, header values, counts. Page-derived snippets belong in `evidence` (not translated).
+- Used for `Finding.message`, `Finding.recommendation`, `RuleResult.*`, `Report.warnings`. `Metric.name` is already a stable id.
+
+## Rule (`rules/base.py`)
+```python
+class Rule(ABC):
+    id: ClassVar[str]            # "<category.value>.<slug>", [a-z0-9-], unique
+    title: ClassVar[str]
+    category: ClassVar[Category]
+    weight: ClassVar[float] = 1.0                      # > 0
+    required_resources: ClassVar[frozenset[ResourceKind]] = frozenset()
+    def evaluate(self, ctx: AnalysisContext) -> Finding: ...   # sync, no I/O
+```
+`RuleRegistry.register` validates id format, id prefix == category, non-empty title, weight > 0, uniqueness (`RegistryError`).
+
+## Finding / RuleResult (`models.py`)
+```python
+Finding(status, message: Message, recommendation: Message | None = None, metrics=(), evidence=())
+Finding.passed(msg, *, recommendation=None, metrics=(), evidence=())   # also .warn .fail
+Finding.skip(msg, *, metrics=(), evidence=())      # msg and recommendation are Message objects
+Metric(name, value: int|float|str|bool, unit=None)
+```
+`evidence`: short strings (use `evidence_sample`, ≤5 items, ≤160 chars). `RuleResult` = `Finding` fields + `rule_id, title, category, weight, duration_ms` (set by engine).
+
+## AnalysisContext (`context.py`)
+`page: FetchResult`, `final_url`, `status_code`, `is_https`, `html: str`, `soup: BeautifulSoup` (read-only!), `header(name)`, `header_values(name)`, `resource(kind) -> FetchResult | None` (None = not requested or fetch failed; any HTTP status otherwise).
+
+## Fetcher / FetchResult (`source.py`)
+```python
+class Fetcher(Protocol):
+    async def fetch(self, url: str) -> FetchResult: ...   # any HTTP status returns; failures raise FetchError
+FetchResult(requested_url, final_url, status_code, headers: tuple[tuple[str,str],...] (lowercase names),
+            body: bytes (decoded), transfer_bytes, headers_ms, total_ms, redirect_chain)
+  .header(name) .header_values(name) .media_type .charset (HTTP) .encoding (detected) .text .is_html
+detect_encoding(body, http_charset) -> codec name   # BOM > HTTP charset > <meta> (first 4 KiB) > utf-8
+```
+Timings (client side, final request, pacing waits excluded, DNS/connect/TLS included): `headers_ms` = until response headers received (approximates but is **not** an exact TTFB), `total_ms` = until body fully read, `total_ms >= headers_ms`.
+
+`HttpFetcher(config, *, transport=None)`: async context manager, one per analysis. Per-request `timeout_s`, budget `max_requests`, pacing `min_request_interval_s`, `max_concurrency`, `max_response_bytes` (decoded), `max_redirects`, `allow_private_hosts` (lexical check only), `trust_env`. **TLS verification is always on; there is no option to disable it.** Not suitable for untrusted URLs on a server (see ARCHITECTURE "Network safety").
+
+## Config (`config.py`)
+`AnalysisConfig(http: HttpConfig, scoring: ScoringConfig, only_categories: frozenset[Category] = ∅ (all), deadline_s: float = 30)`. `deadline_s` bounds the whole analysis (fetch, prefetch, rules; checked between rules) and raises `AnalysisTimeoutError`; it complements, not replaces, `timeout_s` and `max_requests`.
+All models are frozen and deeply immutable (`FrozenMap` for mappings); all floats must be finite (NaN/±Infinity rejected); `Rule.weight` must be a finite number > 0.
+`ScoringConfig(status_points={PASS:1, WARN:.5, FAIL:0, SKIP:None, ERROR:None}, category_weights={} (default 1.0), grade_thresholds=(90,80,70,60))`.
+
+## Scoring (`scoring.py`)
+Category score = Σ(weight·points) / Σ(weight) × 100 over results whose points are not `None`; `None` if nothing scored. Overall = category-weighted mean of unrounded category scores. Rounded to 1 decimal. Grade from rounded score: A ≥90, B ≥80, C ≥70, D ≥60, else F. Result order never matters.
+
+## Report (JSON, `schema_version: 2`)
+```
+{schema_version, tool, tool_version, generated_at (UTC ISO),
+ page: {requested_url, final_url, status_code, content_type, size_bytes, transfer_bytes, headers_ms, total_ms, redirect_chain[]},
+ score: {overall, grade, categories: [{category, score, grade, counts: {PASS,WARN,FAIL,SKIP,ERROR}}]},
+ results: [RuleResult...] (sorted by rule_id; message/recommendation = Message), warnings: [Message]}
+Message = {code, text, params{}}
+```
+
+## ReportGenerator (`reporting/base.py`)
+```python
+class ReportGenerator(Protocol):
+    name: ClassVar[str]; file_extension: ClassVar[str]
+    def render(self, report: Report, *, verbose: bool = False) -> str: ...   # pure
+```
+Register in `reporting/__init__.py::_GENERATORS`. Output must be safe for any console (ASCII) unless it is written to a file by design.
+
+## Errors (`errors.py`)
+`WebGradeError` (`code`, `exit_code`) → `InvalidUrlError`(2), `AnalysisTimeoutError` (`deadline_exceeded`), `FetchError` → `FetchTimeoutError, TlsError, NetworkError, TooManyRedirectsError, UnsafeRedirectError, ResponseTooLargeError, UnsupportedContentError, RequestBudgetExceededError`; `RegistryError`, `ReportError`. `to_error_info(exc) -> ErrorInfo(code, message, exit_code)`; `pydantic.ValidationError` → `invalid_config` (2); anything else → `internal_error` (1).
+
+## Public API (`api.py`)
+`async analyze(url, config=None, *, registry=None, fetcher=None) -> Report`. A passed `registry` is always used, even if empty; omitted (`None`) means the built-in rules.
+
+## CLI exit codes
+0 success · 1 analysis/runtime error · 2 invalid usage or input · 130 interrupted. Findings (FAIL) do not change the exit code.
