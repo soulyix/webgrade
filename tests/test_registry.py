@@ -76,11 +76,15 @@ def test_registries_are_independent() -> None:
     assert build_default_registry() is not build_default_registry()
 
 
-def test_default_registry_has_one_rule_per_category() -> None:
+def test_default_registry_has_rules_per_category() -> None:
     registry = build_default_registry()
-    assert len(registry) == len(Category)
+    # At least one rule per category
     for category in Category:
-        assert len(registry.select({category})) == 1, category
+        rules = registry.select({category})
+        assert len(rules) >= 1, f"Category {category} has no rules"
+    # SEO should have multiple rules now
+    seo_rules = registry.select({Category.SEO})
+    assert len(seo_rules) >= 7
     for rule in registry.all():
         assert isinstance(rule.required_resources, frozenset)
 

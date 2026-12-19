@@ -49,7 +49,10 @@ def test_only_category_and_json(local_site: str) -> None:
     result = _run(local_site, "--only", "seo", "--format", "json", "--allow-private-hosts")
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
-    assert [r["rule_id"] for r in data["results"]] == ["seo.title"]
+    seo_rules = [r["rule_id"] for r in data["results"]]
+    assert all(r.startswith("seo.") for r in seo_rules)
+    assert "seo.title" in seo_rules
+    assert len(seo_rules) >= 7  # at least the 7 SEO rules we implemented
     assert data["page"]["status_code"] == 200
 
 
@@ -59,7 +62,13 @@ def test_only_accepts_repeats_and_commas(local_site: str) -> None:
         "--allow-private-hosts",
     )  # fmt: skip
     ids = [r["rule_id"] for r in json.loads(result.stdout)["results"]]
-    assert ids == ["accessibility.img-alt", "security.hsts", "seo.title"]
+    # Check that all selected categories are represented
+    assert any(r.startswith("seo.") for r in ids)
+    assert any(r.startswith("accessibility.") for r in ids)
+    assert any(r.startswith("security.") for r in ids)
+    assert "seo.title" in ids
+    assert "accessibility.img-alt" in ids
+    assert "security.hsts" in ids
 
 
 def test_output_file_infers_json(local_site: str, tmp_path: Path) -> None:

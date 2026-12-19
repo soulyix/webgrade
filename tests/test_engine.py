@@ -66,9 +66,26 @@ def _engine(rules: list[Rule], fetcher: FakeFetcher, **cfg: object) -> AnalysisE
 
 
 async def test_full_run_with_default_rules() -> None:
-    fetcher = FakeFetcher({URL: make_page()})
+    fetcher = FakeFetcher(
+        {
+            URL: make_page(),
+            "https://example.com/robots.txt": make_page(
+                "User-agent: *", url="https://example.com/robots.txt", content_type="text/plain"
+            ),
+            "https://example.com/sitemap.xml": make_page(
+                '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>',
+                url="https://example.com/sitemap.xml",
+                content_type="application/xml",
+            ),
+        }
+    )
     report = await AnalysisEngine(build_default_registry(), fetcher).analyze("example.com")
-    assert fetcher.calls == [URL]  # exactly one request: rules never fetch
+    # Main page + robots.txt + sitemap.xml
+    assert set(fetcher.calls) == {
+        URL,
+        "https://example.com/robots.txt",
+        "https://example.com/sitemap.xml",
+    }
     assert [r.rule_id for r in report.results] == sorted(r.rule_id for r in report.results)
     assert {r.category for r in report.results} == set(Category)
     assert report.score.overall is not None
@@ -111,13 +128,28 @@ async def test_crashing_and_misbehaving_rules_become_error_results() -> None:
 
 
 async def test_only_categories_filter() -> None:
-    fetcher = FakeFetcher({URL: make_page()})
+    fetcher = FakeFetcher(
+        {
+            URL: make_page(),
+            "https://example.com/robots.txt": make_page(
+                "User-agent: *", url="https://example.com/robots.txt", content_type="text/plain"
+            ),
+            "https://example.com/sitemap.xml": make_page(
+                '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>',
+                url="https://example.com/sitemap.xml",
+                content_type="application/xml",
+            ),
+        }
+    )
     report = await AnalysisEngine(
         build_default_registry(),
         fetcher,
         AnalysisConfig(only_categories=frozenset({Category.SEO})),
     ).analyze(URL)
-    assert [r.rule_id for r in report.results] == ["seo.title"]
+    seo_rules = [r.rule_id for r in report.results]
+    assert all(r.startswith("seo.") for r in seo_rules)
+    assert "seo.title" in seo_rules
+    assert len(seo_rules) >= 7
     assert [c.category for c in report.score.categories] == [Category.SEO]
 
 
