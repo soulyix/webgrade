@@ -105,6 +105,7 @@ class ResourceKind(StrEnum):
 
     ROBOTS_TXT = "robots.txt"
     SITEMAP_XML = "sitemap.xml"
+    FAVICON = "favicon.ico"
 
     @property
     def path(self) -> str:

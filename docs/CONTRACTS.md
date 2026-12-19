@@ -5,7 +5,10 @@ Source of truth is the code; this is the summary. Change both together.
 ## Enums (`models.py`)
 - `Status`: `PASS WARN FAIL SKIP ERROR`. Rules may return PASS/WARN/FAIL/SKIP (SKIP = not applicable). ERROR is produced only by the engine when a rule crashes or returns a non-`Finding`.
 - `Category` (value = id prefix = `--only` value): `seo`, `accessibility`, `performance`, `security` ("Security Headers"), `best-practices`. `Category.display_name` for UI.
-- `ResourceKind`: `robots.txt`, `sitemap.xml` (`.path` = `/robots.txt`...).
+- `ResourceKind`: `robots.txt`, `sitemap.xml`, `favicon.ico` (`.path` = `/robots.txt`...).
+
+## `robots.txt` handling
+The engine fetches `robots.txt` as an auxiliary resource when a rule declares `required_resources = frozenset({ResourceKind.ROBOTS_TXT})`. It does **not** honour `Disallow` directives for the target URL being analysed. The CLI user explicitly chose the URL, and treating `robots.txt` as a block list would prevent legitimate analysis of pages the user wants to audit. This behaviour is documented and will not change. Rules that need `robots.txt` content (e.g. to check for its presence) should still declare the dependency; the fetch is best-effort and failures become `engine.resource-unavailable` warnings.
 
 ## Message (localization contract, `models.py`)
 ```python

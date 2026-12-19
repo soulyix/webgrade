@@ -144,6 +144,28 @@ async def test_resources_not_fetched_when_no_rule_needs_them() -> None:
     assert fetcher.calls == [URL]
 
 
+async def test_favicon_resource_kind_prefetch() -> None:
+    class _NeedsFavicon(Rule):
+        id = "seo.favicon"
+        title = "Favicon"
+        category = Category.SEO
+        required_resources = frozenset({ResourceKind.FAVICON})
+
+        def evaluate(self, ctx: AnalysisContext) -> Finding:
+            favicon = ctx.resource(ResourceKind.FAVICON)
+            if favicon is None:
+                return Finding.skip(Message.of("seo.favicon.unavailable", "favicon unavailable"))
+            return Finding.passed(
+                Message.of("seo.favicon.ok", "favicon: HTTP {status}", status=favicon.status_code)
+            )
+
+    favicon = make_page("", url="https://example.com/favicon.ico", content_type="image/x-icon")
+    fetcher = FakeFetcher({URL: make_page(), "https://example.com/favicon.ico": favicon})
+    report = await _engine([_NeedsFavicon()], fetcher).analyze(URL)
+    assert fetcher.calls == [URL, "https://example.com/favicon.ico"]
+    assert report.results[0].status is Status.PASS
+
+
 async def test_non_html_page_is_rejected() -> None:
     page = make_page("{}", content_type="application/json")
     with pytest.raises(UnsupportedContentError):
