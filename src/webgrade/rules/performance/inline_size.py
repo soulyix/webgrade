@@ -8,7 +8,11 @@ from webgrade.rules.base import Rule
 
 
 class InlineSizeRule(Rule):
-    """Inline scripts and styles should not be excessively large."""
+    """Inline scripts and styles should not be excessively large.
+
+    Context matters: critical inline CSS for above-the-fold content is expected;
+    large inline scripts are rarely justified.
+    """
 
     id = "performance.inline-size"
     title = "Inline scripts and styles are reasonably sized"
@@ -87,7 +91,8 @@ class InlineSizeRule(Rule):
                 recommendation=Message.of(
                     "performance.inline-size.advice",
                     "Move large inline scripts/styles to external files "
-                    "with proper caching; keep only critical inline CSS.",
+                    "with proper caching; keep only critical inline CSS. "
+                    "Context: critical CSS for above-the-fold content is expected inline.",
                 ),
                 metrics=metrics,
                 evidence=tuple(evidence),
@@ -110,7 +115,8 @@ class InlineSizeRule(Rule):
                 recommendation=Message.of(
                     "performance.inline-size.advice",
                     "Move large inline scripts/styles to external files "
-                    "with proper caching; keep only critical inline CSS.",
+                    "with proper caching; keep only critical inline CSS. "
+                    "Context: critical CSS for above-the-fold content is expected inline.",
                 ),
                 metrics=metrics,
                 evidence=tuple(evidence),

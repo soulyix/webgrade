@@ -10,7 +10,11 @@ from webgrade.rules.base import Rule
 
 
 class RenderBlockingRule(Rule):
-    """Render-blocking scripts and stylesheets in <head> delay first paint."""
+    """Render-blocking scripts and stylesheets in <head> delay first paint.
+
+    Critical CSS needed for above-the-fold content is expected;
+    separate recommendations for scripts vs styles.
+    """
 
     id = "performance.render-blocking"
     title = "No render-blocking resources in <head>"
@@ -72,10 +76,14 @@ class RenderBlockingRule(Rule):
             if href:
                 evidence.append(f'<link rel="stylesheet" href={href}>')
 
-        advice = Message.of(
-            "performance.render-blocking.advice",
-            "Move scripts to end of <body> or add async/defer; "
-            "inline critical CSS, preload others.",
+        # Use a single template for the advice code to satisfy "one code, one template"
+        # Parameters that are not needed will be empty strings
+        script_advice_text = (
+            "Move scripts to end of <body> or add async/defer; consider type=module for ES modules."
+        )
+        style_advice_text = (
+            "Inline critical CSS for above-the-fold content; "
+            "preload non-critical stylesheets with rel=preload as=style."
         )
 
         if total_blocking > self._MAX_SCRIPTS + self._MAX_STYLESHEETS:
@@ -88,12 +96,31 @@ class RenderBlockingRule(Rule):
                     scripts=script_count,
                     stylesheets=stylesheet_count,
                 ),
-                recommendation=advice,
+                recommendation=Message.of(
+                    "performance.render-blocking.advice",
+                    "{script_advice} {style_advice}",
+                    script_advice=script_advice_text,
+                    style_advice=style_advice_text,
+                ),
                 metrics=metrics,
                 evidence=tuple(evidence),
             )
 
         if total_blocking > 0:
+            # Build specific recommendation based on what's blocking
+            has_scripts = script_count > 0
+            has_styles = stylesheet_count > 0
+
+            if has_scripts and has_styles:
+                script_advice = script_advice_text
+                style_advice = style_advice_text
+            elif has_scripts:
+                script_advice = script_advice_text
+                style_advice = ""
+            else:
+                script_advice = ""
+                style_advice = style_advice_text
+
             return Finding.warn(
                 Message.of(
                     "performance.render-blocking.warn",
@@ -103,7 +130,12 @@ class RenderBlockingRule(Rule):
                     scripts=script_count,
                     stylesheets=stylesheet_count,
                 ),
-                recommendation=advice,
+                recommendation=Message.of(
+                    "performance.render-blocking.advice",
+                    "{script_advice} {style_advice}",
+                    script_advice=script_advice,
+                    style_advice=style_advice,
+                ),
                 metrics=metrics,
                 evidence=tuple(evidence),
             )

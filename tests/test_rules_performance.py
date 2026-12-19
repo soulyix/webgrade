@@ -21,19 +21,20 @@ def _page(body: str, head: str = "") -> str:
 
 
 # --- ResponseTimingRule ---
+# Updated thresholds: headers_warn=600, headers_fail=1500, total_warn=2000, total_fail=4000
 
 
 @pytest.mark.parametrize(
     ("headers_ms", "total_ms", "status"),
     [
         (50, 100, Status.PASS),
-        (200, 400, Status.WARN),  # headers at warn threshold
-        (250, 400, Status.WARN),  # headers warn
-        (50, 800, Status.WARN),  # total at warn threshold
-        (50, 900, Status.WARN),  # total warn
-        (600, 1000, Status.FAIL),  # headers fail
-        (50, 1800, Status.FAIL),  # total fail
-        (700, 2000, Status.FAIL),  # both fail
+        (600, 400, Status.WARN),  # headers at warn threshold
+        (700, 400, Status.WARN),  # headers warn
+        (50, 2000, Status.WARN),  # total at warn threshold
+        (50, 2500, Status.WARN),  # total warn
+        (1500, 1000, Status.FAIL),  # headers fail
+        (50, 4000, Status.FAIL),  # total fail
+        (2000, 5000, Status.FAIL),  # both fail
     ],
 )
 def test_response_timing(headers_ms: float, total_ms: float, status: Status) -> None:
@@ -418,12 +419,12 @@ def test_performance_message_codes_are_stable() -> None:
         ),
         (
             ResponseTimingRule(),
-            make_ctx(GOOD_HTML, headers_ms=300, total_ms=400),
+            make_ctx(GOOD_HTML, headers_ms=700, total_ms=400),
             "performance.response-timing.warn",
         ),
         (
             ResponseTimingRule(),
-            make_ctx(GOOD_HTML, headers_ms=700, total_ms=1000),
+            make_ctx(GOOD_HTML, headers_ms=2000, total_ms=1000),
             "performance.response-timing.fail",
         ),
         (HtmlSizeRule(), make_ctx(_page("<p>x</p>")), "performance.html-size.ok"),
@@ -566,12 +567,17 @@ def test_performance_message_codes_are_stable() -> None:
 
 
 def test_performance_message_params_match_text() -> None:
-    # ResponseTimingRule
+    # ResponseTimingRule - PASS case has headers_ms and total_ms params
     finding = ResponseTimingRule().evaluate(make_ctx(GOOD_HTML, headers_ms=123.4, total_ms=567.8))
     assert finding.message.params["headers_ms"] == 123.4
     assert finding.message.params["total_ms"] == 567.8
     assert "123" in finding.message.text
     assert "568" in finding.message.text
+
+    # ResponseTimingRule at warn threshold - uses "details" param with combined string
+    finding = ResponseTimingRule().evaluate(make_ctx(GOOD_HTML, headers_ms=700, total_ms=400))
+    assert finding.message.params["details"] == "headers took 700 ms"
+    assert "700" in finding.message.text
 
     # HtmlSizeRule
     body = "<p>" + "x" * 1000 + "</p>"

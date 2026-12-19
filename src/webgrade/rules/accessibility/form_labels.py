@@ -11,7 +11,9 @@ from webgrade.rules.base import Rule, evidence_sample
 
 class FormLabelsRule(Rule):
     """Form controls (<input>, <select>, <textarea>) have accessible names
-    via <label>, aria-label, aria-labelledby, or title."""
+    via <label>, aria-label, aria-labelledby, or title.
+    Static analysis cannot verify names from CSS pseudo-elements or JavaScript.
+    """
 
     id = "accessibility.form-labels"
     title = "Form controls have labels"
@@ -85,10 +87,24 @@ class FormLabelsRule(Rule):
         # Check disabled attribute (boolean attribute: present = true, even without value)
         if element.has_attr("disabled"):
             return True
-        # Check aria-hidden
+        # Check aria-hidden on element or any ancestor
+        for el in element.parents:
+            if str(el.get("aria-hidden", "")).lower() == "true":
+                return True
         if str(element.get("aria-hidden", "")).lower() == "true":
             return True
-        # Check for display: none or visibility: hidden via style (basic check)
+        # Check role presentation/none on element or ancestor
+        for el in element.parents:
+            if str(el.get("role", "")).lower() in ("presentation", "none"):
+                return True
+        if str(element.get("role", "")).lower() in ("presentation", "none"):
+            return True
+        # Check for display: none or visibility: hidden via inline style (basic check)
+        for el in element.parents:
+            style = str(el.get("style", ""))
+            style_clean = style.replace(" ", "")
+            if "display:none" in style_clean or "visibility:hidden" in style_clean:
+                return True
         style = str(element.get("style", ""))
         style_clean = style.replace(" ", "")
         return bool("display:none" in style_clean or "visibility:hidden" in style_clean)
@@ -162,7 +178,9 @@ class FormLabelsRule(Rule):
         if missing_labels:
             advice = Message.of(
                 "accessibility.form-labels.advice",
-                'Add <label for="id">, aria-label, or aria-labelledby to each control.',
+                'Add <label for="id">, aria-label, or aria-labelledby to each control. '
+                "Note: static analysis cannot detect labels set via CSS pseudo-elements "
+                "or JavaScript.",
             )
             evidence = evidence_sample(missing_labels)
             return Finding.fail(
@@ -197,7 +215,8 @@ class FormLabelsRule(Rule):
         return Finding.passed(
             Message.of(
                 "accessibility.form-labels.ok",
-                "All {total} form control(s) have accessible names.",
+                "All {total} form control(s) have accessible names "
+                "(static analysis; CSS/JS labels not verified).",
                 total=controls_checked,
             ),
             metrics=metrics,

@@ -9,7 +9,11 @@ from webgrade.rules.base import Rule
 
 
 class CacheHeadersRule(Rule):
-    """Responses should have appropriate cache headers."""
+    """Responses should have appropriate cache headers.
+
+    Context matters: HTML caching strategy differs from static assets;
+    API responses may intentionally avoid caching.
+    """
 
     id = "performance.cache-headers"
     title = "Response has appropriate cache headers"
@@ -89,7 +93,8 @@ class CacheHeadersRule(Rule):
                     recommendation=Message.of(
                         "performance.cache-headers.advice",
                         "Use a short max-age with must-revalidate for HTML, "
-                        "or add ETag/Last-Modified for conditional requests.",
+                        "or add ETag/Last-Modified for conditional requests. "
+                        "Context: HTML caching strategy depends on content freshness needs.",
                     ),
                     metrics=metrics,
                     evidence=tuple(evidence),
@@ -119,7 +124,8 @@ class CacheHeadersRule(Rule):
                 recommendation=Message.of(
                     "performance.cache-headers.advice",
                     "Use a short max-age with must-revalidate for HTML, "
-                    "or add ETag/Last-Modified for conditional requests.",
+                    "or add ETag/Last-Modified for conditional requests. "
+                    "Context: HTML caching strategy depends on content freshness needs.",
                 ),
                 metrics=metrics,
                 evidence=tuple(evidence),
@@ -137,7 +143,8 @@ class CacheHeadersRule(Rule):
                     recommendation=Message.of(
                         "performance.cache-headers.advice-static",
                         "Serve static assets with a long max-age (e.g., 1 year) "
-                        "and immutable, or use content hashing in filenames.",
+                        "and immutable, or use content hashing in filenames. "
+                        "Context: static assets benefit most from long-term caching.",
                     ),
                     metrics=metrics,
                     evidence=tuple(evidence),
@@ -176,7 +183,8 @@ class CacheHeadersRule(Rule):
                     recommendation=Message.of(
                         "performance.cache-headers.advice-static",
                         "Serve static assets with a long max-age (e.g., 1 year) "
-                        "and immutable, or use content hashing in filenames.",
+                        "and immutable, or use content hashing in filenames. "
+                        "Context: static assets benefit most from long-term caching.",
                     ),
                     metrics=metrics,
                     evidence=tuple(evidence),
@@ -192,7 +200,8 @@ class CacheHeadersRule(Rule):
                     recommendation=Message.of(
                         "performance.cache-headers.advice-static",
                         "Serve static assets with a long max-age (e.g., 1 year) "
-                        "and immutable, or use content hashing in filenames.",
+                        "and immutable, or use content hashing in filenames. "
+                        "Context: static assets benefit most from long-term caching.",
                     ),
                     metrics=metrics,
                     evidence=tuple(evidence),
@@ -206,7 +215,8 @@ class CacheHeadersRule(Rule):
                 recommendation=Message.of(
                     "performance.cache-headers.advice-static",
                     "Serve static assets with a long max-age (e.g., 1 year) "
-                    "and immutable, or use content hashing in filenames.",
+                    "and immutable, or use content hashing in filenames. "
+                    "Context: static assets benefit most from long-term caching.",
                 ),
                 metrics=metrics,
                 evidence=tuple(evidence),
@@ -216,7 +226,8 @@ class CacheHeadersRule(Rule):
         return Finding.skip(
             Message.of(
                 "performance.cache-headers.non-static-skipped",
-                "Cache headers check skipped for non-HTML, non-static resource.",
+                "Cache headers check skipped for non-HTML, non-static resource. "
+                "Context: API responses may intentionally avoid caching.",
             ),
             metrics=metrics,
         )

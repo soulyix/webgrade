@@ -109,6 +109,23 @@ def test_html_lang_metrics() -> None:
             '<form><input name="name" style="display:none"></form>',
             Status.SKIP,  # display:none - no controls checked
         ),
+        # Hidden via ancestor aria-hidden, role=presentation, style
+        (
+            '<div aria-hidden="true"><form><input name="name"></form></div>',
+            Status.SKIP,
+        ),
+        (
+            '<div role="presentation"><form><input name="name"></form></div>',
+            Status.SKIP,
+        ),
+        (
+            '<div style="display:none"><form><input name="name"></form></div>',
+            Status.SKIP,
+        ),
+        (
+            '<div style="visibility:hidden"><form><input name="name"></form></div>',
+            Status.SKIP,
+        ),
         # No controls
         ("<p>No forms here</p>", Status.SKIP),
         ("<form></form>", Status.SKIP),
@@ -141,6 +158,11 @@ def test_form_labels_metrics() -> None:
         ('<input type="submit" value="Search">', Status.PASS),
         ('<input type="button" value="Click">', Status.PASS),
         ('<input type="image" alt="Search" src="search.png">', Status.PASS),
+        # PASS: aria-labelledby
+        (
+            '<span id="lbl">Label</span><a href="/" aria-labelledby="lbl"></a>',
+            Status.PASS,
+        ),
         # FAIL: missing names
         ('<a href="/"></a>', Status.FAIL),
         ("<button></button>", Status.FAIL),
@@ -151,9 +173,13 @@ def test_form_labels_metrics() -> None:
         ('<a href="/">Learn more</a>', Status.WARN),
         # Skip: anchors without href
         ('<a name="anchor">Anchor</a>', Status.SKIP),
-        # Disabled/hidden - skipped
+        # Disabled/hidden - skipped (including ancestor aria-hidden, role=presentation)
         ('<a href="/" disabled>Link</a>', Status.SKIP),
         ('<button aria-hidden="true">Hidden</button>', Status.SKIP),
+        ('<div aria-hidden="true"><a href="/">Link</a></div>', Status.SKIP),
+        ('<div role="presentation"><a href="/">Link</a></div>', Status.SKIP),
+        ('<div style="display:none"><a href="/">Link</a></div>', Status.SKIP),
+        ('<div style="visibility:hidden"><a href="/">Link</a></div>', Status.SKIP),
         # No elements
         ("<p>No links</p>", Status.SKIP),
     ],
@@ -255,6 +281,7 @@ def test_landmarks(html: str, status: Status) -> None:
 # --- ViewportRule tests ---
 # Note: width=device-width is now checked in best-practices.viewport
 # This rule only checks scaling/zoom accessibility issues
+# maximum-scale < 2.0 now fails (WCAG 1.4.4: 200% zoom)
 
 
 @pytest.mark.parametrize(
@@ -278,22 +305,41 @@ def test_landmarks(html: str, status: Status) -> None:
             '<head><meta name="viewport" content="width=1024"></head>',
             Status.PASS,  # no zoom blocking
         ),
+        # PASS: maximum-scale >= 2.0
+        (
+            '<head><meta name="viewport" content="width=device-width, maximum-scale=2.0"></head>',
+            Status.PASS,
+        ),
+        (
+            '<head><meta name="viewport" content="width=device-width, maximum-scale=5.0"></head>',
+            Status.PASS,
+        ),
         # FAIL: user-scalable=no
         (
             '<head><meta name="viewport" content="width=device-width, user-scalable=no"></head>',
             Status.FAIL,
         ),
-        # FAIL: maximum-scale < 1
+        # FAIL: maximum-scale < 2.0 (blocks 200% zoom)
         (
             '<head><meta name="viewport" content="width=device-width, maximum-scale=0.5"></head>',
             Status.FAIL,
         ),
+        (
+            '<head><meta name="viewport" content="width=device-width, maximum-scale=1.5"></head>',
+            Status.FAIL,
+        ),
         # WARN: missing viewport
         ("<head><title>Test</title></head>", Status.WARN),
-        # FAIL: minimum-scale > 1 (prevents zoom out)
+        # WARN: minimum-scale > 1 (prevents zoom out)
         (
             '<head><meta name="viewport" content="width=device-width, minimum-scale=2.0"></head>',
             Status.WARN,
+        ),
+        # Malformed maximum-scale - ignored
+        (
+            '<head><meta name="viewport" '
+            'content="width=device-width, maximum-scale=invalid"></head>',
+            Status.PASS,
         ),
     ],
 )

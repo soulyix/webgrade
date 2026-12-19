@@ -8,7 +8,10 @@ from webgrade.rules.base import Rule
 
 
 class SubresourceCountRule(Rule):
-    """Total number of subresources should be reasonable."""
+    """Total number of subresources should be reasonable.
+    Counts detected resource references in HTML, not files actually loaded by browser.
+    Font counting is limited to preload/prefetch with as=font; @font-face in CSS not detected.
+    """
 
     id = "performance.subresource-count"
     title = "Reasonable number of subresources"
@@ -37,13 +40,13 @@ class SubresourceCountRule(Rule):
                 counts["image"] += 1
 
         # Fonts (preload/prefetch with as=font)
+        # Note: @font-face in CSS and fonts loaded via CSS @import are not detected
         for tag in ctx.soup.find_all("link", rel=lambda x: x and "preload" in x):
             if tag.get("as") == "font":
                 counts["font"] += 1
         for tag in ctx.soup.find_all("link", rel=lambda x: x and "prefetch" in x):
             if tag.get("as") == "font":
                 counts["font"] += 1
-        # @font-face in inline styles not counted here (static analysis limitation)
 
         total = sum(counts.values())
 
@@ -61,9 +64,9 @@ class SubresourceCountRule(Rule):
             return Finding.fail(
                 Message.of(
                     "performance.subresource-count.fail",
-                    "Page loads {total} subresources "
+                    "Page references {total} subresources in HTML "
                     "(scripts: {scripts}, stylesheets: {stylesheets}, "
-                    "images: {images}, fonts: {fonts}).",
+                    "images: {images}, fonts: {fonts}). Browser may load more/less.",
                     total=total,
                     scripts=counts["script"],
                     stylesheets=counts["stylesheet"],
@@ -73,7 +76,9 @@ class SubresourceCountRule(Rule):
                 recommendation=Message.of(
                     "performance.subresource-count.advice",
                     "Reduce requests: bundle scripts/stylesheets, "
-                    "use sprites/icon fonts, enable HTTP/2 prioritization.",
+                    "use sprites/icon fonts, enable HTTP/2 prioritization. "
+                    "Note: counts HTML references, not actual browser loads; "
+                    "fonts from CSS @font-face/@import not included.",
                 ),
                 metrics=metrics,
                 evidence=tuple(evidence),
@@ -83,9 +88,9 @@ class SubresourceCountRule(Rule):
             return Finding.warn(
                 Message.of(
                     "performance.subresource-count.warn",
-                    "Page loads {total} subresources "
+                    "Page references {total} subresources in HTML "
                     "(scripts: {scripts}, stylesheets: {stylesheets}, "
-                    "images: {images}, fonts: {fonts}).",
+                    "images: {images}, fonts: {fonts}). Browser may load more/less.",
                     total=total,
                     scripts=counts["script"],
                     stylesheets=counts["stylesheet"],
@@ -95,7 +100,9 @@ class SubresourceCountRule(Rule):
                 recommendation=Message.of(
                     "performance.subresource-count.advice",
                     "Reduce requests: bundle scripts/stylesheets, "
-                    "use sprites/icon fonts, enable HTTP/2 prioritization.",
+                    "use sprites/icon fonts, enable HTTP/2 prioritization. "
+                    "Note: counts HTML references, not actual browser loads; "
+                    "fonts from CSS @font-face/@import not included.",
                 ),
                 metrics=metrics,
                 evidence=tuple(evidence),
@@ -104,9 +111,9 @@ class SubresourceCountRule(Rule):
         return Finding.passed(
             Message.of(
                 "performance.subresource-count.ok",
-                "Page loads {total} subresources "
+                "Page references {total} subresources in HTML "
                 "(scripts: {scripts}, stylesheets: {stylesheets}, "
-                "images: {images}, fonts: {fonts}).",
+                "images: {images}, fonts: {fonts}). Browser may load more/less.",
                 total=total,
                 scripts=counts["script"],
                 stylesheets=counts["stylesheet"],

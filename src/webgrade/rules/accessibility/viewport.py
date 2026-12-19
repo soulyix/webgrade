@@ -8,7 +8,7 @@ from webgrade.rules.base import Rule
 
 
 class ViewportRule(Rule):
-    """Viewport meta tag allows user scaling (zoom)."""
+    """Viewport meta tag allows user scaling (zoom) up to 200% per WCAG 1.4.4."""
 
     id = "accessibility.viewport"
     title = "Viewport allows zoom"
@@ -51,21 +51,23 @@ class ViewportRule(Rule):
                 evidence=(content,),
             )
 
-        # Check maximum-scale
+        # Check maximum-scale (WCAG 1.4.4: text resizable up to 200% without
+        # loss of content/function). maximum-scale < 2.0 blocks 200% zoom.
         max_scale_match = re.search(r"maximum-scale\s*=\s*([\d.]+)", content)
         if max_scale_match:
             try:
                 max_scale = float(max_scale_match.group(1))
-                if max_scale < 1.0:
+                if max_scale < 2.0:
                     return Finding.fail(
                         Message.of(
                             "accessibility.viewport.max-scale-low",
-                            "Viewport maximum-scale is {scale}, blocking zoom.",
+                            "Viewport maximum-scale is {scale}, blocking zoom beyond {pct}%.",
                             scale=max_scale,
+                            pct=int(max_scale * 100),
                         ),
                         recommendation=Message.of(
                             "accessibility.viewport.advice-max-scale",
-                            "Set maximum-scale to at least 1.0 or remove it.",
+                            "Set maximum-scale to at least 2.0 or remove it to allow 200% zoom.",
                         ),
                         metrics=metrics,
                         evidence=(content,),
@@ -98,7 +100,7 @@ class ViewportRule(Rule):
         return Finding.passed(
             Message.of(
                 "accessibility.viewport.ok",
-                "Viewport allows user zoom.",
+                "Viewport allows user zoom (static analysis cannot guarantee 200% zoom works).",
             ),
             metrics=metrics,
         )

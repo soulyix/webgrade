@@ -10,7 +10,9 @@ from webgrade.rules.base import Rule
 
 
 class LandmarksRule(Rule):
-    """Page has proper ARIA landmark regions (main, nav, aside, header, footer, search)."""
+    """Page has proper ARIA landmark regions (main, nav, aside, header, footer, search).
+    Static analysis cannot verify landmark structure from JavaScript-rendered content.
+    """
 
     id = "accessibility.landmarks"
     title = "Page has landmark regions"
@@ -119,7 +121,8 @@ class LandmarksRule(Rule):
                 recommendation=Message.of(
                     "accessibility.landmarks.advice-none",
                     "Add landmark regions: <main>, <nav>, <aside>, <header>, "
-                    "<footer>, or ARIA roles.",
+                    "<footer>, or ARIA roles. Static analysis cannot verify "
+                    "JS-rendered landmarks.",
                 ),
                 metrics=metrics,
             )
@@ -154,7 +157,8 @@ class LandmarksRule(Rule):
         return Finding.passed(
             Message.of(
                 "accessibility.landmarks.ok",
-                "Page has {count} landmark region(s) including main.",
+                "Page has {count} landmark region(s) including main "
+                "(static analysis; JS-rendered landmarks not verified).",
                 count=len(landmarks_found),
             ),
             metrics=metrics,

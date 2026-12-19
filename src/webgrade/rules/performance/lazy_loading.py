@@ -8,7 +8,9 @@ from webgrade.rules.base import Rule
 
 
 class LazyLoadingRule(Rule):
-    """Images below the fold should use loading="lazy"."""
+    """Images below the fold should use loading="lazy".
+    Static analysis cannot determine which images are below the fold.
+    """
 
     id = "performance.lazy-loading"
     title = "Images use lazy loading where appropriate"
@@ -75,13 +77,15 @@ class LazyLoadingRule(Rule):
         return Finding.warn(
             Message.of(
                 "performance.lazy-loading.warn",
-                "{non_lazy} of {count} image(s) do not use loading=lazy.",
+                "{non_lazy} of {count} image(s) do not use loading=lazy. "
+                "Static analysis cannot determine which are below the fold.",
                 non_lazy=non_lazy_count,
                 count=total_images,
             ),
             recommendation=Message.of(
                 "performance.lazy-loading.advice",
-                "Add loading=lazy to images below the fold; keep it off for LCP candidates.",
+                "Add loading=lazy to images below the fold; keep it off for LCP candidates. "
+                "Static analysis cannot determine image position relative to viewport.",
             ),
             metrics=metrics,
             evidence=tuple(non_lazy_images[:5]),

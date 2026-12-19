@@ -8,7 +8,9 @@ from webgrade.rules.base import Rule, evidence_sample
 
 
 class LinkButtonNamesRule(Rule):
-    """Links (<a>) and buttons (<button>, <input type="button">) have accessible names."""
+    """Links (<a>) and buttons (<button>, <input type="button">) have accessible names.
+    Static analysis cannot verify names from CSS pseudo-elements or JavaScript.
+    """
 
     id = "accessibility.link-button-names"
     title = "Links and buttons have accessible names"
@@ -17,7 +19,7 @@ class LinkButtonNamesRule(Rule):
 
     def _get_accessible_name(self, element: Tag) -> str | None:
         """Get the accessible name of a link/button per HTML Accessibility API Mappings."""
-        # 1. aria-labelledby
+        # 1. aria-labelledby (references other elements by ID)
         labelledby = element.get("aria-labelledby")
         if labelledby:
             ids = str(labelledby).split()
@@ -41,7 +43,7 @@ class LinkButtonNamesRule(Rule):
         if text:
             return str(text)
 
-        # 4. title attribute (fallback)
+        # 4. title attribute (fallback, not recommended as sole name)
         title = element.get("title")
         if title:
             return str(title).strip()
@@ -65,13 +67,24 @@ class LinkButtonNamesRule(Rule):
         # Check disabled attribute (boolean attribute: present = true)
         if element.has_attr("disabled"):
             return True
-        # Check aria-hidden
+        # Check aria-hidden on element or any ancestor
+        for el in element.parents:
+            if str(el.get("aria-hidden", "")).lower() == "true":
+                return True
         if str(element.get("aria-hidden", "")).lower() == "true":
             return True
-        # Check role presentation/none
+        # Check role presentation/none on element or ancestor
+        for el in element.parents:
+            if str(el.get("role", "")).lower() in ("presentation", "none"):
+                return True
         if str(element.get("role", "")).lower() in ("presentation", "none"):
             return True
-        # Check for display: none or visibility: hidden via style (basic check)
+        # Check for display: none or visibility: hidden via inline style (basic check)
+        for el in element.parents:
+            style = str(el.get("style", ""))
+            style_clean = style.replace(" ", "")
+            if "display:none" in style_clean or "visibility:hidden" in style_clean:
+                return True
         style = str(element.get("style", ""))
         style_clean = style.replace(" ", "")
         return bool("display:none" in style_clean or "visibility:hidden" in style_clean)
@@ -176,7 +189,8 @@ class LinkButtonNamesRule(Rule):
             advice = Message.of(
                 "accessibility.link-button-names.advice",
                 "Provide visible text content, aria-label, or aria-labelledby "
-                "for each link and button.",
+                "for each link and button. Note: static analysis cannot detect "
+                "names set via CSS pseudo-elements or JavaScript.",
             )
             evidence = evidence_sample(missing_names)
             return Finding.fail(
@@ -211,7 +225,8 @@ class LinkButtonNamesRule(Rule):
         return Finding.passed(
             Message.of(
                 "accessibility.link-button-names.ok",
-                "All {total} link/button element(s) have accessible names.",
+                "All {total} link/button element(s) have accessible names "
+                "(static analysis; CSS/JS names not verified).",
                 total=elements_checked,
             ),
             metrics=metrics,

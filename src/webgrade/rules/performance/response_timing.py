@@ -8,17 +8,21 @@ from webgrade.rules.base import Rule
 
 
 class ResponseTimingRule(Rule):
-    """Response timing thresholds: headers_ms (not TTFB) and total_ms."""
+    """Response timing thresholds: headers_ms (not TTFB) and total_ms.
+    Single request measurements are noisy; consider network variability and run multiple samples.
+    """
 
     id = "performance.response-timing"
     title = "Response timing is within thresholds"
     category = Category.PERFORMANCE
     weight = 2.0
 
-    _HEADERS_MS_WARN: ClassVar[float] = 200.0
-    _HEADERS_MS_FAIL: ClassVar[float] = 600.0
-    _TOTAL_MS_WARN: ClassVar[float] = 800.0
-    _TOTAL_MS_FAIL: ClassVar[float] = 1800.0
+    # Relaxed thresholds: network latency significantly affects these measurements
+    # A single request does not prove server slowness
+    _HEADERS_MS_WARN: ClassVar[float] = 600.0
+    _HEADERS_MS_FAIL: ClassVar[float] = 1500.0
+    _TOTAL_MS_WARN: ClassVar[float] = 2000.0
+    _TOTAL_MS_FAIL: ClassVar[float] = 4000.0
 
     def evaluate(self, ctx: AnalysisContext) -> Finding:
         headers_ms = ctx.page.headers_ms
@@ -35,7 +39,9 @@ class ResponseTimingRule(Rule):
 
         advice = Message.of(
             "performance.response-timing.advice",
-            "Reduce server processing time and transfer size; consider caching and a CDN.",
+            "Reduce server processing time and transfer size; consider caching and a CDN. "
+            "Note: network latency significantly affects these measurements; "
+            "run multiple samples for reliable assessment.",
         )
 
         if headers_fail or total_fail:
