@@ -77,14 +77,18 @@ async def test_full_run_with_default_rules() -> None:
                 url="https://example.com/sitemap.xml",
                 content_type="application/xml",
             ),
+            "https://example.com/favicon.ico": make_page(
+                "fake", url="https://example.com/favicon.ico", content_type="image/x-icon"
+            ),
         }
     )
     report = await AnalysisEngine(build_default_registry(), fetcher).analyze("example.com")
-    # Main page + robots.txt + sitemap.xml
+    # Main page + robots.txt + sitemap.xml + favicon.ico
     assert set(fetcher.calls) == {
         URL,
         "https://example.com/robots.txt",
         "https://example.com/sitemap.xml",
+        "https://example.com/favicon.ico",
     }
     assert [r.rule_id for r in report.results] == sorted(r.rule_id for r in report.results)
     assert {r.category for r in report.results} == set(Category)

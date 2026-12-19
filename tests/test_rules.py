@@ -7,7 +7,14 @@ import pytest
 from helpers import GOOD_HTML, LARGE_HTML, make_ctx
 from webgrade.models import Status
 from webgrade.rules.accessibility.img_alt import ImgAltRule
+from webgrade.rules.best_practices.charset import CharsetRule
+from webgrade.rules.best_practices.deprecated_tags import DeprecatedTagsRule
+from webgrade.rules.best_practices.doctype import DoctypeRule
+from webgrade.rules.best_practices.favicon import FaviconRule
+from webgrade.rules.best_practices.http_status import HttpStatusRule
 from webgrade.rules.best_practices.https import HttpsRule
+from webgrade.rules.best_practices.noopener import NoopenerRule
+from webgrade.rules.best_practices.viewport import ViewportRule
 from webgrade.rules.performance.compression import CompressionRule
 from webgrade.rules.security.content_type_options import ContentTypeOptionsRule
 from webgrade.rules.security.cookie_flags import CookieFlagsRule
@@ -338,3 +345,200 @@ def test_server_disclosure_no_headers_pass() -> None:
     finding = ServerDisclosureRule().evaluate(make_ctx(headers={}))
     assert finding.status is Status.PASS
     assert finding.message.code == "security.server-disclosure.ok"
+
+
+# --- Best-practices rules ---
+
+
+def test_best_practices_doctype() -> None:
+    rule = DoctypeRule()
+    assert rule.evaluate(make_ctx(GOOD_HTML)).status is Status.PASS
+    no_doctype = "<html><head><title>T</title></head><body></body></html>"
+    assert rule.evaluate(make_ctx(no_doctype)).status is Status.FAIL
+    upper_doctype = "<!DOCTYPE HTML><html><head><title>T</title></head><body></body></html>"
+    assert rule.evaluate(make_ctx(upper_doctype)).status is Status.PASS
+    lower_doctype = "<!doctype html><html><head><title>T</title></head><body></body></html>"
+    assert rule.evaluate(make_ctx(lower_doctype)).status is Status.PASS
+
+
+def test_best_practices_charset() -> None:
+    rule = CharsetRule()
+    html_with_charset = (
+        '<!doctype html><html><head><meta charset="utf-8"><title>T</title></head>'
+        "<body></body></html>"
+    )
+    assert rule.evaluate(make_ctx(html_with_charset)).status is Status.PASS
+
+    html_wrong_charset = (
+        '<!doctype html><html><head><meta charset="iso-8859-1"><title>T</title></head>'
+        "<body></body></html>"
+    )
+    finding = rule.evaluate(make_ctx(html_wrong_charset))
+    assert finding.status is Status.WARN
+    assert finding.message.code == "best-practices.charset.mismatch"
+
+    html_no_charset = "<!doctype html><html><head><title>T</title></head><body></body></html>"
+    assert rule.evaluate(make_ctx(html_no_charset)).status is Status.FAIL
+
+    # http-equiv content-type
+    html_http_equiv = (
+        '<!doctype html><html><head><meta http-equiv="Content-Type" '
+        'content="text/html; charset=utf-8"><title>T</title></head><body></body></html>'
+    )
+    assert rule.evaluate(make_ctx(html_http_equiv)).status is Status.PASS
+
+
+def test_best_practices_viewport() -> None:
+    rule = ViewportRule()
+    html_viewport = (
+        '<!doctype html><html><head><meta name="viewport" '
+        'content="width=device-width, initial-scale=1"><title>T</title></head>'
+        "<body></body></html>"
+    )
+    assert rule.evaluate(make_ctx(html_viewport)).status is Status.PASS
+
+    html_no_viewport = "<!doctype html><html><head><title>T</title></head><body></body></html>"
+    assert rule.evaluate(make_ctx(html_no_viewport)).status is Status.FAIL
+
+    html_no_zoom = (
+        '<!doctype html><html><head><meta name="viewport" '
+        'content="width=device-width, user-scalable=no"><title>T</title></head>'
+        "<body></body></html>"
+    )
+    assert rule.evaluate(make_ctx(html_no_zoom)).status is Status.WARN
+
+    html_max_scale = (
+        '<!doctype html><html><head><meta name="viewport" '
+        'content="width=device-width, maximum-scale=0.5"><title>T</title></head>'
+        "<body></body></html>"
+    )
+    assert rule.evaluate(make_ctx(html_max_scale)).status is Status.WARN
+
+    html_no_device_width = (
+        '<!doctype html><html><head><meta name="viewport" '
+        'content="initial-scale=1"><title>T</title></head><body></body></html>'
+    )
+    assert rule.evaluate(make_ctx(html_no_device_width)).status is Status.WARN
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (200, Status.PASS),
+        (201, Status.PASS),
+        (299, Status.PASS),
+        (301, Status.WARN),
+        (302, Status.WARN),
+        (307, Status.WARN),
+        (400, Status.FAIL),
+        (404, Status.FAIL),
+        (500, Status.FAIL),
+        (503, Status.FAIL),
+    ],
+)
+def test_best_practices_http_status(status: int, expected: Status) -> None:
+    rule = HttpStatusRule()
+    assert rule.evaluate(make_ctx(status=status)).status is expected
+
+
+def test_best_practices_deprecated_tags() -> None:
+    rule = DeprecatedTagsRule()
+    html_ok = "<!doctype html><html><head><title>T</title></head><body><p>OK</p></body></html>"
+    assert rule.evaluate(make_ctx(html_ok)).status is Status.PASS
+
+    html_center = (
+        "<!doctype html><html><head><title>T</title></head><body><center>old</center></body></html>"
+    )
+    finding = rule.evaluate(make_ctx(html_center))
+    assert finding.status is Status.WARN
+    assert finding.message.code == "best-practices.deprecated-tags.found"
+    assert len(finding.evidence) == 1
+
+    html_multiple = (
+        "<!doctype html><html><head><title>T</title></head>"
+        "<body><font>a</font><center>b</center><strike>c</strike></body></html>"
+    )
+    finding = rule.evaluate(make_ctx(html_multiple))
+    assert finding.status is Status.WARN
+    assert finding.metrics[0].value == 3
+
+
+def test_best_practices_noopener() -> None:
+    rule = NoopenerRule()
+    html_ok = (
+        "<!doctype html><html><head><title>T</title></head>"
+        '<body><a href="https://example.com" target="_blank" rel="noopener">link</a>'
+        "</body></html>"
+    )
+    assert rule.evaluate(make_ctx(html_ok)).status is Status.PASS
+
+    html_missing = (
+        "<!doctype html><html><head><title>T</title></head>"
+        '<body><a href="https://example.com" target="_blank">link</a></body></html>'
+    )
+    finding = rule.evaluate(make_ctx(html_missing))
+    assert finding.status is Status.WARN
+    assert finding.message.code == "best-practices.noopener.missing"
+
+    html_noreferrer = (
+        "<!doctype html><html><head><title>T</title></head>"
+        '<body><a href="https://example.com" target="_blank" rel="noreferrer">link</a>'
+        "</body></html>"
+    )
+    assert rule.evaluate(make_ctx(html_noreferrer)).status is Status.WARN  # needs noopener
+
+    html_both = (
+        "<!doctype html><html><head><title>T</title></head>"
+        '<body><a href="https://example.com" target="_blank" rel="noopener noreferrer">link</a>'
+        "</body></html>"
+    )
+    assert rule.evaluate(make_ctx(html_both)).status is Status.PASS
+
+    # No target=_blank should not trigger
+    html_normal = (
+        "<!doctype html><html><head><title>T</title></head>"
+        '<body><a href="https://example.com">link</a></body></html>'
+    )
+    assert rule.evaluate(make_ctx(html_normal)).status is Status.PASS
+
+
+def test_best_practices_favicon() -> None:
+    from helpers import make_page
+    from webgrade.context import AnalysisContext
+    from webgrade.models import ResourceKind
+    from webgrade.source import FetchResult
+
+    rule = FaviconRule()
+
+    # No favicon link in HTML
+    html_no_favicon = "<!doctype html><html><head><title>T</title></head><body></body></html>"
+    ctx = AnalysisContext(make_page(html_no_favicon))
+    finding = rule.evaluate(ctx)
+    assert finding.status is Status.WARN
+    assert finding.message.code == "best-practices.favicon.missing-link"
+
+    # Favicon link declared but not accessible (resource not prefetched in unit test)
+    html_with_favicon = (
+        '<!doctype html><html><head><link rel="icon" href="/favicon.ico">'
+        "<title>T</title></head><body></body></html>"
+    )
+    ctx = AnalysisContext(make_page(html_with_favicon))
+    finding = rule.evaluate(ctx)
+    assert finding.status is Status.WARN
+    assert finding.message.code == "best-practices.favicon.unreachable"
+
+    # Favicon link declared and accessible (mock resource)
+    favicon_resource = FetchResult(
+        requested_url="https://example.com/favicon.ico",
+        final_url="https://example.com/favicon.ico",
+        status_code=200,
+        headers=(("content-type", "image/x-icon"),),
+        body=b"fake",
+        transfer_bytes=4,
+        headers_ms=1.0,
+        total_ms=2.0,
+    )
+    ctx = AnalysisContext(make_page(html_with_favicon), {ResourceKind.FAVICON: favicon_resource})
+    finding = rule.evaluate(ctx)
+    assert finding.status is Status.PASS
+    assert finding.message.code == "best-practices.favicon.ok"
