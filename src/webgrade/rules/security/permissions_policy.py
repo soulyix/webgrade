@@ -39,7 +39,9 @@ _WILDCARD: re.Pattern[str] = re.compile(r"\*")
 
 
 class PermissionsPolicyRule(Rule):
-    """Pages should send a Permissions-Policy header restricting powerful features."""
+    """Pages should send a Permissions-Policy header restricting powerful features.
+    Only applicable when the page uses or embeds content that could access powerful features.
+    """
 
     id = "security.permissions-policy"
     title = "Permissions-Policy header is set"
@@ -51,14 +53,19 @@ class PermissionsPolicyRule(Rule):
         advice = Message.of(
             "security.permissions-policy.advice",
             "Set a Permissions-Policy header restricting powerful features "
-            "(e.g., 'camera=(), microphone=(), geolocation=()').",
+            "(e.g., 'camera=(), microphone=(), geolocation=()') if the page "
+            "or its embeds use such features. Not required for static pages.",
         )
 
         if not values:
-            return Finding.fail(
+            # Header missing - not necessarily a problem for static pages
+            # We can't reliably detect feature usage from passive analysis
+            return Finding.warn(
                 Message.of(
                     "security.permissions-policy.missing",
-                    "The Permissions-Policy header is missing.",
+                    "The Permissions-Policy header is missing. Consider adding it "
+                    "if the page uses powerful features (camera, microphone, "
+                    "geolocation, payment, etc.) or embeds third-party content.",
                 ),
                 recommendation=advice,
             )

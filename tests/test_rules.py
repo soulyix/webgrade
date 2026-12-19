@@ -195,7 +195,9 @@ def test_message_params_carry_the_values_used_in_text() -> None:
             {"Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'"},
             Status.WARN,
         ),
-        ({"Content-Security-Policy": "default-src *"}, Status.WARN),
+        ({"Content-Security-Policy": "default-src *"}, Status.FAIL),  # ineffective policy
+        ({"Content-Security-Policy": ""}, Status.FAIL),  # empty header
+        ({"Content-Security-Policy": "default-src https:"}, Status.FAIL),  # broad scheme only
         (
             {"Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'"},
             Status.PASS,
@@ -217,6 +219,37 @@ def test_csp_metrics() -> None:
     assert metrics["has_unsafe_inline"] is False
     assert metrics["has_unsafe_eval"] is True
     assert metrics["has_wildcard"] is False
+
+
+def test_csp_ineffective_policy_metrics() -> None:
+    """Test metrics for ineffective CSP policies."""
+    # wildcard-only policy
+    finding = CspRule().evaluate(make_ctx(headers={"Content-Security-Policy": "default-src *"}))
+    metrics = {m.name: m.value for m in finding.metrics}
+    assert metrics["has_wildcard"] is True
+    assert metrics["has_effective_directives"] is False
+    assert metrics["is_ineffective"] is True
+    assert finding.status is Status.FAIL
+
+    # broad scheme only
+    headers = {"Content-Security-Policy": "default-src https:"}
+    finding = CspRule().evaluate(make_ctx(headers=headers))
+    metrics = {m.name: m.value for m in finding.metrics}
+    assert metrics["has_effective_directives"] is False
+    assert metrics["is_ineffective"] is True
+    assert finding.status is Status.FAIL
+
+    # empty header
+    finding = CspRule().evaluate(make_ctx(headers={"Content-Security-Policy": ""}))
+    assert finding.status is Status.FAIL
+    assert finding.message.code == "security.csp.empty"
+
+    # malformed/unparseable (no effective directives parsed)
+    # "invalid-header-value" parses as a directive but with ineffective value
+    headers = {"Content-Security-Policy": "invalid-header-value"}
+    finding = CspRule().evaluate(make_ctx(headers=headers))
+    assert finding.status is Status.FAIL
+    assert finding.message.code == "security.csp.no-effective-directives"
 
 
 @pytest.mark.parametrize(
@@ -255,7 +288,7 @@ def test_security_frame_options(headers: dict[str, str], status: Status) -> None
 @pytest.mark.parametrize(
     ("headers", "status"),
     [
-        ({}, Status.FAIL),
+        ({}, Status.WARN),  # missing; modern browsers default to strict-origin-when-cross-origin
         ({"Referrer-Policy": "strict-origin-when-cross-origin"}, Status.PASS),
         ({"Referrer-Policy": "no-referrer"}, Status.PASS),
         ({"Referrer-Policy": "same-origin"}, Status.PASS),
@@ -268,10 +301,22 @@ def test_security_referrer_policy(headers: dict[str, str], status: Status) -> No
     assert ReferrerPolicyRule().evaluate(make_ctx(headers=headers)).status is status
 
 
+def test_referrer_policy_missing_header_warns_with_default() -> None:
+    """Missing Referrer-Policy should WARN with info about browser default."""
+    finding = ReferrerPolicyRule().evaluate(make_ctx(headers={}))
+    assert finding.status is Status.WARN
+    assert finding.message.code == "security.referrer-policy.missing"
+    assert "strict-origin-when-cross-origin" in finding.message.text
+    assert finding.recommendation is not None
+    assert "strict-origin-when-cross-origin" in finding.recommendation.text
+    metrics = {m.name: m.value for m in finding.metrics}
+    assert metrics["value"] == "strict-origin-when-cross-origin"
+
+
 @pytest.mark.parametrize(
     ("headers", "status"),
     [
-        ({}, Status.FAIL),
+        ({}, Status.WARN),  # missing - not required for static pages
         ({"Permissions-Policy": "camera=(), microphone=(), geolocation=()"}, Status.PASS),
         ({"Permissions-Policy": "camera=*, microphone=*"}, Status.WARN),
         ({"Permissions-Policy": "camera=self"}, Status.PASS),
@@ -279,6 +324,16 @@ def test_security_referrer_policy(headers: dict[str, str], status: Status) -> No
 )
 def test_security_permissions_policy(headers: dict[str, str], status: Status) -> None:
     assert PermissionsPolicyRule().evaluate(make_ctx(headers=headers)).status is status
+
+
+def test_permissions_policy_missing_header_warns() -> None:
+    """Missing Permissions-Policy should WARN (not FAIL) as it's context-dependent."""
+    finding = PermissionsPolicyRule().evaluate(make_ctx(headers={}))
+    assert finding.status is Status.WARN
+    assert finding.message.code == "security.permissions-policy.missing"
+    assert "Consider adding it" in finding.message.text
+    assert finding.recommendation is not None
+    assert "Not required for static pages" in finding.recommendation.text
 
 
 @pytest.mark.parametrize(
@@ -389,11 +444,11 @@ def test_security_cookie_flags_counts_cookies_with_issues() -> None:
     ("headers", "status"),
     [
         ({}, Status.PASS),
-        ({"Server": "nginx"}, Status.WARN),
-        ({"Server": "nginx/1.24.0"}, Status.WARN),
-        ({"X-Powered-By": "Express"}, Status.WARN),
-        ({"X-Powered-By": "PHP/8.2.0"}, Status.WARN),
-        ({"Server": "nginx", "X-Powered-By": "Express"}, Status.WARN),
+        ({"Server": "nginx"}, Status.PASS),  # no version disclosed
+        ({"Server": "nginx/1.24.0"}, Status.WARN),  # version disclosed
+        ({"X-Powered-By": "Express"}, Status.WARN),  # framework disclosed
+        ({"X-Powered-By": "PHP/8.2.0"}, Status.WARN),  # version disclosed
+        ({"Server": "nginx", "X-Powered-By": "Express"}, Status.WARN),  # framework disclosed
     ],
 )
 def test_security_server_disclosure(headers: dict[str, str], status: Status) -> None:
@@ -403,7 +458,25 @@ def test_security_server_disclosure(headers: dict[str, str], status: Status) -> 
 def test_server_disclosure_no_headers_pass() -> None:
     finding = ServerDisclosureRule().evaluate(make_ctx(headers={}))
     assert finding.status is Status.PASS
+    assert finding.message.code == "security.server-disclosure.none"
+
+
+def test_server_disclosure_generic_server_header_passes() -> None:
+    """Server header without version should PASS (informational only)."""
+    finding = ServerDisclosureRule().evaluate(make_ctx(headers={"Server": "nginx"}))
+    assert finding.status is Status.PASS
     assert finding.message.code == "security.server-disclosure.ok"
+    assert "without version or framework disclosure" in finding.message.text
+    metrics = {m.name: m.value for m in finding.metrics}
+    assert metrics["server"] == "nginx"
+
+
+def test_server_disclosure_x_powered_by_framework_warns() -> None:
+    """X-Powered-By revealing framework (no version) should WARN."""
+    finding = ServerDisclosureRule().evaluate(make_ctx(headers={"X-Powered-By": "Express"}))
+    assert finding.status is Status.WARN
+    assert finding.message.code == "security.server-disclosure.framework-leak"
+    assert "framework" in finding.message.text
 
 
 # --- Best-practices rules ---

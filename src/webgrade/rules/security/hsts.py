@@ -29,7 +29,9 @@ class HstsRule(Rule):
         values = ctx.header_values("strict-transport-security")
         advice = Message.of(
             "security.hsts.advice",
-            "Send 'Strict-Transport-Security: max-age=31536000; includeSubDomains'.",
+            "Send 'Strict-Transport-Security: max-age=31536000'. "
+            "Add 'includeSubDomains' only if all subdomains serve HTTPS. "
+            "Add 'preload' only when eligible and intended for the HSTS preload list.",
         )
         if not values:
             return Finding.fail(
@@ -50,10 +52,12 @@ class HstsRule(Rule):
             )
         max_age = int(match.group(1))
         lowered = value.lower()
+        has_include_subdomains = "includesubdomains" in lowered
+        has_preload = "preload" in lowered
         metrics = (
             Metric(name="max_age", value=max_age, unit="seconds"),
-            Metric(name="include_subdomains", value="includesubdomains" in lowered),
-            Metric(name="preload", value="preload" in lowered),
+            Metric(name="include_subdomains", value=has_include_subdomains),
+            Metric(name="preload", value=has_preload),
         )
         if max_age == 0:
             return Finding.fail(
@@ -77,9 +81,22 @@ class HstsRule(Rule):
                 metrics=metrics,
                 evidence=(value,),
             )
+
+        # Valid HSTS with sufficient max-age: PASS
+        # includeSubDomains and preload are optional and context-dependent
+        notes: list[str] = []
+        if has_include_subdomains:
+            notes.append("includeSubDomains")
+        if has_preload:
+            notes.append("preload")
+        note_str = f" ({', '.join(notes)})" if notes else ""
+
         return Finding.passed(
             Message.of(
-                "security.hsts.ok", "HSTS is enabled with max-age={max_age}.", max_age=max_age
+                "security.hsts.ok",
+                "HSTS is enabled with max-age={max_age}{note}.",
+                max_age=max_age,
+                note=note_str,
             ),
             metrics=metrics,
             evidence=(value,),

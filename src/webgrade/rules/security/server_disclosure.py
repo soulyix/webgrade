@@ -38,7 +38,10 @@ _POWERED_BY_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 
 
 class ServerDisclosureRule(Rule):
-    """Server and X-Powered-By headers should not reveal version details."""
+    """Server and X-Powered-By headers should not reveal version details.
+    Presence of Server header without version is informational, not a warning.
+    X-Powered-By revealing a framework (without version) is a minor concern.
+    """
 
     id = "security.server-disclosure"
     title = "Server and X-Powered-By headers do not disclose versions"
@@ -51,12 +54,15 @@ class ServerDisclosureRule(Rule):
 
         advice = Message.of(
             "security.server-disclosure.advice",
-            "Remove or minimize Server and X-Powered-By headers; avoid exposing version numbers.",
+            "Remove or minimize Server and X-Powered-By headers; avoid exposing version numbers. "
+            "A generic Server header (e.g., 'nginx') without version is acceptable.",
         )
 
         issues: list[str] = []
         evidence_parts: list[str] = []
         metrics_list: list[Metric] = []
+        has_version_leak = False
+        has_framework_disclosure = False
 
         if server:
             evidence_parts.append(f"Server: {server}")
@@ -66,9 +72,10 @@ class ServerDisclosureRule(Rule):
                 match = pattern.search(server_lower)
                 if match and match.lastindex and match.group(1):
                     issues.append(f"Server header reveals {name} version: {match.group(1)}")
+                    has_version_leak = True
                     break
                 elif match and not match.lastindex:
-                    # Matched a known server without version - less severe
+                    # Matched a known server without version - informational only
                     pass
 
         if powered_by:
@@ -79,9 +86,11 @@ class ServerDisclosureRule(Rule):
                 match = pattern.search(powered_lower)
                 if match and match.lastindex and match.group(1):
                     issues.append(f"X-Powered-By reveals {name} version: {match.group(1)}")
+                    has_version_leak = True
                     break
                 elif match and not match.lastindex:
                     issues.append(f"X-Powered-By reveals framework: {name}")
+                    has_framework_disclosure = True
 
         metrics = (
             tuple(metrics_list) if metrics_list else (Metric(name="headers_present", value="none"),)
@@ -90,12 +99,12 @@ class ServerDisclosureRule(Rule):
         if not server and not powered_by:
             return Finding.passed(
                 Message.of(
-                    "security.server-disclosure.ok", "No Server or X-Powered-By headers present."
+                    "security.server-disclosure.none", "No Server or X-Powered-By headers present."
                 ),
                 metrics=metrics,
             )
 
-        if issues:
+        if has_version_leak:
             return Finding.warn(
                 Message.of(
                     "security.server-disclosure.version-leak",
@@ -107,20 +116,30 @@ class ServerDisclosureRule(Rule):
                 evidence=tuple(evidence_parts),
             )
 
-        # Headers present but no version leaked
+        if has_framework_disclosure:
+            return Finding.warn(
+                Message.of(
+                    "security.server-disclosure.framework-leak",
+                    "X-Powered-By discloses framework information: {issues}.",
+                    issues="; ".join(issues),
+                ),
+                recommendation=advice,
+                metrics=metrics,
+                evidence=tuple(evidence_parts),
+            )
+
+        # Headers present but no version or framework disclosed
         present = []
         if server:
             present.append("Server")
         if powered_by:
             present.append("X-Powered-By")
-        return Finding.warn(
+        return Finding.passed(
             Message.of(
-                "security.server-disclosure.present",
-                "Server headers present ({headers}) but no version disclosed; "
-                "consider removing them.",
+                "security.server-disclosure.ok",
+                "Server headers present ({headers}) without version or framework disclosure.",
                 headers=", ".join(present),
             ),
-            recommendation=advice,
             metrics=metrics,
             evidence=tuple(evidence_parts),
         )

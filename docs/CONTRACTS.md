@@ -5,6 +5,7 @@ Source of truth is the code; this is the summary. Change both together.
 ## Enums (`models.py`)
 - `Status`: `PASS WARN FAIL SKIP ERROR`. Rules may return PASS/WARN/FAIL/SKIP (SKIP = not applicable). ERROR is produced only by the engine when a rule crashes or returns a non-`Finding`.
 - `Category` (value = id prefix = `--only` value): `seo`, `accessibility`, `performance`, `security` ("Security Headers"), `best-practices`. `Category.display_name` for UI.
+  - **Note**: The `security` category ("Security Headers") evaluates the *configuration of HTTP security headers* only. It does not assess overall site security, application-level vulnerabilities, or server-side configuration beyond the observed headers. A high score means headers are well-configured; it does not guarantee the site is secure.
 - `ResourceKind`: `robots.txt`, `sitemap.xml`, `favicon.ico` (`.path` = `/robots.txt`...).
 
 ## `robots.txt` handling

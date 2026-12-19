@@ -1,9 +1,12 @@
 """Referrer-Policy header rule."""
 
+from typing import Final
+
 from webgrade.context import AnalysisContext
 from webgrade.models import Category, Finding, Message, Metric
 from webgrade.rules.base import Rule
 
+# Policies that provide good privacy protection (explicit or equivalent to modern default)
 _RECOMMENDED_POLICIES: frozenset[str] = frozenset(
     {
         "no-referrer",
@@ -15,18 +18,22 @@ _RECOMMENDED_POLICIES: frozenset[str] = frozenset(
         "strict-origin-when-cross-origin",
     }
 )
+
+# Modern browser default when header is absent
+_DEFAULT_POLICY: Final = "strict-origin-when-cross-origin"
+
 # Policies that leak more information than recommended
 _LESS_SAFE_POLICIES: frozenset[str] = frozenset(
     {
         "unsafe-url",
-        "",  # default (no-referrer-when-downgrade is default in modern
-        # browsers, but unsafe-url is risky)
     }
 )
 
 
 class ReferrerPolicyRule(Rule):
-    """Pages should send a Referrer-Policy header with a privacy-preserving value."""
+    """Pages should send a Referrer-Policy header with a privacy-preserving value.
+    Modern browsers default to 'strict-origin-when-cross-origin' when the header is absent.
+    """
 
     id = "security.referrer-policy"
     title = "Referrer-Policy header is set"
@@ -38,16 +45,21 @@ class ReferrerPolicyRule(Rule):
         advice = Message.of(
             "security.referrer-policy.advice",
             "Set 'Referrer-Policy: strict-origin-when-cross-origin' or a "
-            "stricter value (e.g., 'no-referrer', 'same-origin').",
+            "stricter value (e.g., 'no-referrer', 'same-origin'). "
+            "Modern browsers default to 'strict-origin-when-cross-origin' when absent.",
         )
 
         if not values:
-            return Finding.fail(
+            # Header is missing, but modern browsers apply a reasonable default
+            return Finding.warn(
                 Message.of(
                     "security.referrer-policy.missing",
-                    "The Referrer-Policy header is missing.",
+                    "The Referrer-Policy header is missing; "
+                    "browsers default to '{default_policy}'.",
+                    default_policy=_DEFAULT_POLICY,
                 ),
                 recommendation=advice,
+                metrics=(Metric(name="value", value=_DEFAULT_POLICY),),
             )
 
         value = values[0].lower().strip()
