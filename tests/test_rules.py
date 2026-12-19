@@ -9,7 +9,14 @@ from webgrade.models import Status
 from webgrade.rules.accessibility.img_alt import ImgAltRule
 from webgrade.rules.best_practices.https import HttpsRule
 from webgrade.rules.performance.compression import CompressionRule
+from webgrade.rules.security.content_type_options import ContentTypeOptionsRule
+from webgrade.rules.security.cookie_flags import CookieFlagsRule
+from webgrade.rules.security.csp import CspRule
+from webgrade.rules.security.frame_options import FrameOptionsRule
 from webgrade.rules.security.hsts import HstsRule
+from webgrade.rules.security.permissions_policy import PermissionsPolicyRule
+from webgrade.rules.security.referrer_policy import ReferrerPolicyRule
+from webgrade.rules.security.server_disclosure import ServerDisclosureRule
 from webgrade.rules.seo.title import TitleRule
 
 
@@ -167,3 +174,167 @@ def test_message_params_carry_the_values_used_in_text() -> None:
     hsts = HstsRule().evaluate(make_ctx(headers={"Strict-Transport-Security": "max-age=60"}))
     assert hsts.message.code == "security.hsts.short"
     assert dict(hsts.message.params) == {"max_age": 60, "recommended_days": 180}
+
+
+# --- Security header rules ---
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ({}, Status.FAIL),
+        ({"Content-Security-Policy": "default-src 'self'"}, Status.PASS),
+        (
+            {"Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'"},
+            Status.WARN,
+        ),
+        ({"Content-Security-Policy": "default-src *"}, Status.WARN),
+        (
+            {"Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'"},
+            Status.PASS,
+        ),
+    ],
+)
+def test_security_csp(headers: dict[str, str], status: Status) -> None:
+    assert CspRule().evaluate(make_ctx(headers=headers)).status is status
+
+
+def test_csp_metrics() -> None:
+    finding = CspRule().evaluate(
+        make_ctx(
+            headers={"Content-Security-Policy": "default-src 'self'; script-src 'unsafe-eval'"}
+        )
+    )
+    metrics = {m.name: m.value for m in finding.metrics}
+    assert metrics["directive_count"] == 2
+    assert metrics["has_unsafe_inline"] is False
+    assert metrics["has_unsafe_eval"] is True
+    assert metrics["has_wildcard"] is False
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ({}, Status.FAIL),
+        ({"X-Content-Type-Options": "nosniff"}, Status.PASS),
+        ({"X-Content-Type-Options": "NOSNIFF"}, Status.PASS),
+        ({"X-Content-Type-Options": "something-else"}, Status.WARN),
+    ],
+)
+def test_security_content_type_options(headers: dict[str, str], status: Status) -> None:
+    assert ContentTypeOptionsRule().evaluate(make_ctx(headers=headers)).status is status
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ({}, Status.FAIL),
+        ({"X-Frame-Options": "DENY"}, Status.PASS),
+        ({"X-Frame-Options": "SAMEORIGIN"}, Status.PASS),
+        ({"X-Frame-Options": "ALLOWALL"}, Status.WARN),
+        ({"Content-Security-Policy": "frame-ancestors 'none'"}, Status.PASS),
+        ({"Content-Security-Policy": "frame-ancestors 'self'"}, Status.PASS),
+        ({"Content-Security-Policy": "frame-ancestors *"}, Status.WARN),
+        (
+            {"X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'"},
+            Status.PASS,
+        ),
+    ],
+)
+def test_security_frame_options(headers: dict[str, str], status: Status) -> None:
+    assert FrameOptionsRule().evaluate(make_ctx(headers=headers)).status is status
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ({}, Status.FAIL),
+        ({"Referrer-Policy": "strict-origin-when-cross-origin"}, Status.PASS),
+        ({"Referrer-Policy": "no-referrer"}, Status.PASS),
+        ({"Referrer-Policy": "same-origin"}, Status.PASS),
+        ({"Referrer-Policy": "origin"}, Status.PASS),
+        ({"Referrer-Policy": "unsafe-url"}, Status.WARN),
+        ({"Referrer-Policy": "unknown-policy"}, Status.WARN),
+    ],
+)
+def test_security_referrer_policy(headers: dict[str, str], status: Status) -> None:
+    assert ReferrerPolicyRule().evaluate(make_ctx(headers=headers)).status is status
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ({}, Status.FAIL),
+        ({"Permissions-Policy": "camera=(), microphone=(), geolocation=()"}, Status.PASS),
+        ({"Permissions-Policy": "camera=*, microphone=*"}, Status.WARN),
+        ({"Permissions-Policy": "camera=self"}, Status.PASS),
+    ],
+)
+def test_security_permissions_policy(headers: dict[str, str], status: Status) -> None:
+    assert PermissionsPolicyRule().evaluate(make_ctx(headers=headers)).status is status
+
+
+@pytest.mark.parametrize(
+    ("headers", "url", "status"),
+    [
+        (
+            {"Set-Cookie": "session=abc; Secure; HttpOnly; SameSite=Lax"},
+            "https://example.com/",
+            Status.PASS,
+        ),
+        (
+            {"Set-Cookie": "session=abc; Secure; HttpOnly; SameSite=Strict"},
+            "https://example.com/",
+            Status.PASS,
+        ),
+        (
+            {"Set-Cookie": "session=abc; Secure; HttpOnly; SameSite=None"},
+            "https://example.com/",
+            Status.PASS,
+        ),
+        ({"Set-Cookie": "session=abc"}, "https://example.com/", Status.WARN),  # missing flags
+        (
+            {"Set-Cookie": "session=abc; Secure"},
+            "https://example.com/",
+            Status.WARN,
+        ),  # missing HttpOnly, SameSite
+        (
+            {"Set-Cookie": "session=abc; HttpOnly"},
+            "https://example.com/",
+            Status.WARN,
+        ),  # missing Secure
+        (
+            {"Set-Cookie": "session=abc; SameSite=Lax"},
+            "https://example.com/",
+            Status.WARN,
+        ),  # missing Secure
+        (
+            {"Set-Cookie": "session=abc; Secure; HttpOnly; SameSite=None"},
+            "http://example.com/",
+            Status.SKIP,
+        ),
+    ],
+)
+def test_security_cookie_flags(headers: dict[str, str], url: str, status: Status) -> None:
+    assert CookieFlagsRule().evaluate(make_ctx(headers=headers, url=url)).status is status
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ({}, Status.PASS),
+        ({"Server": "nginx"}, Status.WARN),
+        ({"Server": "nginx/1.24.0"}, Status.WARN),
+        ({"X-Powered-By": "Express"}, Status.WARN),
+        ({"X-Powered-By": "PHP/8.2.0"}, Status.WARN),
+        ({"Server": "nginx", "X-Powered-By": "Express"}, Status.WARN),
+    ],
+)
+def test_security_server_disclosure(headers: dict[str, str], status: Status) -> None:
+    assert ServerDisclosureRule().evaluate(make_ctx(headers=headers)).status is status
+
+
+def test_server_disclosure_no_headers_pass() -> None:
+    finding = ServerDisclosureRule().evaluate(make_ctx(headers={}))
+    assert finding.status is Status.PASS
+    assert finding.message.code == "security.server-disclosure.ok"
