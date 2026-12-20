@@ -4,12 +4,17 @@ import math
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Final, Self, TypeAlias
+from typing import Annotated, Final, Literal, Self, TypeAlias
 
 from pydantic import AfterValidator, Field, PlainSerializer, model_validator
 
 from webgrade import __version__
-from webgrade.models import Category, FrozenMap, FrozenModel, Status
+from webgrade.models import (
+    Category,
+    FrozenMap,
+    FrozenModel,
+    Status,
+)
 
 DEFAULT_STATUS_POINTS: Final[Mapping[Status, float | None]] = FrozenMap(
     {
@@ -20,6 +25,8 @@ DEFAULT_STATUS_POINTS: Final[Mapping[Status, float | None]] = FrozenMap(
         Status.ERROR: None,
     }
 )
+
+Locale: TypeAlias = Literal["en", "ru"]
 
 _StatusPoints: TypeAlias = Annotated[
     Mapping[Status, float | None],
@@ -81,10 +88,12 @@ class AnalysisConfig(FrozenModel):
     # timeouts and the request budget in ``http`` still apply. A running rule cannot be
     # interrupted; the deadline is checked between rules.
     deadline_s: float = Field(default=30.0, gt=0, le=600)
+    # Output language for reports (text and JSON). CLI --lang overrides this.
+    lang: Locale = "en"
 
 
 # Known TOML keys for validation (top-level and nested)
-_KNOWN_TOP_KEYS: Final = frozenset({"http", "scoring", "only_categories", "deadline_s"})
+_KNOWN_TOP_KEYS: Final = frozenset({"http", "scoring", "only_categories", "deadline_s", "lang"})
 _KNOWN_HTTP_KEYS: Final = frozenset(
     {
         "timeout_s",
@@ -115,7 +124,7 @@ def load_config_file(path: Path) -> AnalysisConfig:
     """Load an ``AnalysisConfig`` from a TOML file.
 
     The file maps to the nested structure of ``AnalysisConfig``:
-    ``http``, ``scoring``, ``only_categories``, ``deadline_s``.
+    ``http``, ``scoring``, ``only_categories``, ``deadline_s``, ``lang``.
     Unknown keys at any level raise a clear error.
     ``only_categories`` is a list of category values.
     """
@@ -131,6 +140,7 @@ def load_config_file(path: Path) -> AnalysisConfig:
 
     only_categories = data.get("only_categories", [])
     deadline_s = data.get("deadline_s")
+    lang = data.get("lang")
 
     http_cfg = HttpConfig(**http_data) if http_data else HttpConfig()
     scoring_cfg = ScoringConfig(**scoring_data) if scoring_data else ScoringConfig()
@@ -141,4 +151,5 @@ def load_config_file(path: Path) -> AnalysisConfig:
         scoring=scoring_cfg,
         only_categories=categories,
         deadline_s=deadline_s if deadline_s is not None else 30.0,
+        lang=lang if lang is not None else "en",
     )

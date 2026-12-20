@@ -104,11 +104,8 @@ class CacheHeadersRule(Rule):
                 return Finding.passed(
                     Message.of(
                         "performance.cache-headers.html-ok",
-                        "HTML response has caching headers "
-                        "(max-age={max_age}s, ETag={has_etag}, Last-Modified={has_lm}).",
+                        "HTML response has caching headers (max-age={max_age}s).",
                         max_age=max_age,
-                        has_etag=bool(etag),
-                        has_lm=bool(last_modified),
                     ),
                     metrics=metrics,
                     evidence=tuple(evidence),

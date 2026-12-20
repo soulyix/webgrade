@@ -475,3 +475,246 @@ def test_http_max_redirects_bounds_in_toml(tmp_path: Path, local_site: str) -> N
     result = _run(local_site, "--config", str(config_path))
     assert result.exit_code == 2
     assert "redirect" in result.output.lower()
+
+
+def test_lang_option_en(local_site: str) -> None:
+    """--lang en produces English output."""
+    result = _run(local_site, "--lang", "en", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    assert "Overall:" in result.stdout
+    # Check for English message from a rule that produces WARN/FAIL
+    assert "The page has no <h1> element" in result.stdout  # English message
+
+
+def test_lang_option_ru(local_site: str) -> None:
+    """--lang ru produces Russian output (actual Cyrillic in text report)."""
+    result = _run(local_site, "--lang", "ru", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    assert "Итог:" in result.stdout
+    assert "Категория" in result.stdout
+    assert "Оценка" in result.stdout
+    # Text report outputs actual Cyrillic (not ASCII-escaped).
+    assert "На странице" in result.stdout  # noqa: RUF001
+
+
+def test_lang_invalid_rejected(local_site: str) -> None:
+    """Invalid --lang value is rejected with usage error."""
+    result = _run(local_site, "--lang", "fr", "--allow-private-hosts")
+    assert result.exit_code == 2
+    assert "Unsupported language" in result.output
+    assert "fr" in result.output
+
+
+def test_lang_cli_overrides_toml(tmp_path: Path, local_site: str) -> None:
+    """CLI --lang overrides TOML lang setting."""
+    config_path = tmp_path / "config.toml"
+    config_path.write_text('lang = "ru"\n', encoding="utf-8")
+    # CLI --lang en should override TOML ru
+    result = _run(local_site, "--config", str(config_path), "--lang", "en", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    assert "The page has no <h1> element" in result.stdout  # English
+
+
+def test_lang_toml_overrides_default(tmp_path: Path, local_site: str) -> None:
+    """TOML lang overrides default when no CLI option given."""
+    config_path = tmp_path / "config.toml"
+    config_path.write_text('lang = "ru"\n', encoding="utf-8")
+    result = _run(local_site, "--config", str(config_path), "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    # Text report outputs actual Cyrillic (not ASCII-escaped).
+    assert "На странице" in result.stdout  # noqa: RUF001
+
+
+def test_lang_json_report_localized(local_site: str) -> None:
+    """JSON report includes localized text in message.text field."""
+    import json
+
+    result = _run(local_site, "--lang", "ru", "--format", "json", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    # Find a result with a known Russian translation (seo.single-h1 is WARN)
+    h1_result = next(r for r in data["results"] if r["rule_id"] == "seo.single-h1")
+    # The message.text should be localized (Russian):
+    # "Na stranitse net elementa <h1>." (using Unicode escapes)
+    expected_ru = (
+        "\u041d\u0430 \u0441\u0442\u0440\u0430\u043d\u0438\u0446\u0435 "
+        "\u043d\u0435\u0442 \u044d\u043b\u0435\u043c\u0435\u043d\u0442\u0430 <h1>"
+    )
+    assert expected_ru in h1_result["message"]["text"]
+
+
+def test_lang_json_report_preserves_structure(local_site: str) -> None:
+    """JSON report preserves structure: rule_id, code, params, status, metric keys."""
+    import json
+
+    result = _run(local_site, "--lang", "ru", "--format", "json", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["schema_version"] == 2
+    assert "results" in data
+    for r in data["results"]:
+        assert "rule_id" in r
+        assert "status" in r
+        assert "message" in r
+        assert "code" in r["message"]
+        assert "text" in r["message"]
+        assert "params" in r["message"]
+        # Metric keys should be preserved
+        for m in r.get("metrics", []):
+            assert "name" in m
+            assert "value" in m
+
+
+def test_lang_ru_localizes_categories_and_rule_titles(local_site: str) -> None:
+    result = _run(local_site, "--lang", "ru", "--format", "json", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    title = next(r["title"] for r in data["results"] if r["rule_id"] == "seo.title")
+    assert title == "Страница имеет описательный <title>"
+    # Machine keys stay unchanged.
+    assert data["schema_version"] == 2
+    assert {r["rule_id"] for r in data["results"]} >= {"seo.title", "best-practices.https"}
+
+
+def test_list_rules_lang_ru_localizes_titles() -> None:
+    result = _run("--list-rules", "--lang", "ru", "--no-color")
+    assert result.exit_code == 0, result.output
+    output = result.stdout + result.stderr
+    assert "Страница имеет описательный <title>" in output
+    assert "seo.title" in output  # rule id stays a machine key
+
+
+def test_lang_ru_cli_errors_are_localized(local_site: str) -> None:
+    result = _run(local_site, "--lang", "ru", "--only", "bogus")
+    assert result.exit_code == 2
+    assert "Неизвестная категория" in result.output
+
+    result = _run("example.com", "--lang", "ru", "--exclude", "bogus")
+    assert result.exit_code == 2
+    assert "Неизвестный ID правила" in result.output
+
+    result = _run("example.com", "--lang", "ru", "--format", "bogus")
+    assert result.exit_code == 2
+    assert "Неизвестный формат" in result.output
+
+    result = _run("--lang", "ru")
+    assert result.exit_code == 2
+    assert "Отсутствует аргумент" in result.output
+
+
+def test_lang_ru_cli_status_and_errors_are_localized(local_site: str, tmp_path: Path) -> None:
+    result = _run(local_site, "--lang", "ru", "--fail-under", "100", "--allow-private-hosts")
+    assert result.exit_code == 1
+    assert "ниже порога" in result.stderr
+
+    target = tmp_path / "report.json"
+    result = _run(local_site, "--lang", "ru", "--output", str(target), "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    assert "Отчёт записан" in result.stderr
+
+    result = _run("http://127.0.0.1/", "--lang", "ru")
+    assert result.exit_code == 2
+    assert "Ошибка [invalid_url]" in result.stderr
+
+
+def test_toml_lang_localizes_early_cli_errors_and_list_rules(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.toml"
+    config_path.write_text('lang = "ru"\n', encoding="utf-8")
+
+    result = _run("--config", str(config_path), "--exclude", "bogus")
+    assert result.exit_code == 2
+    assert "Неизвестный ID правила" in result.output
+
+    result = _run("--config", str(config_path))
+    assert result.exit_code == 2
+    assert "Отсутствует аргумент" in result.output
+
+    result = _run("--list-rules", "--config", str(config_path), "--no-color")
+    assert result.exit_code == 0, result.output
+    assert "Страница имеет описательный <title>" in (result.stdout + result.stderr)
+
+
+def test_config_errors_respect_cli_lang_ru(tmp_path: Path) -> None:
+    result = _run("example.com", "--lang", "ru", "--config", str(tmp_path / "missing.toml"))
+    assert result.exit_code == 2
+    assert "Файл конфигурации не найден" in result.output
+
+    bad_toml = tmp_path / "bad.toml"
+    bad_toml.write_text("invalid toml [[[", encoding="utf-8")
+    result = _run("example.com", "--lang", "ru", "--config", str(bad_toml))
+    assert result.exit_code == 2
+    assert "Некорректный TOML" in result.output
+
+    bad_lang = tmp_path / "bad-lang.toml"
+    bad_lang.write_text('lang = "fr"\n', encoding="utf-8")
+    result = _run("example.com", "--lang", "ru", "--config", str(bad_lang))
+    assert result.exit_code == 2
+    assert "Не удалось загрузить файл конфигурации" in result.output  # noqa: RUF001
+
+
+def test_lang_ru_json_output_is_not_ascii_escaped(local_site: str) -> None:
+    result = _run(local_site, "--lang", "ru", "--format", "json", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    assert "\\u" not in result.stdout
+    assert "Страница имеет описательный <title>" in result.stdout
+
+
+def test_lang_json_keeps_machine_fields_identical_between_locales(local_site: str) -> None:
+    en = json.loads(
+        _run(local_site, "--lang", "en", "--format", "json", "--allow-private-hosts").stdout
+    )
+    ru = json.loads(
+        _run(local_site, "--lang", "ru", "--format", "json", "--allow-private-hosts").stdout
+    )
+
+    assert en["schema_version"] == ru["schema_version"]
+    assert en["tool"] == ru["tool"]
+    assert en["tool_version"] == ru["tool_version"]
+    assert en["score"] == ru["score"]
+    assert en["page"]["requested_url"] == ru["page"]["requested_url"]
+    assert en["page"]["final_url"] == ru["page"]["final_url"]
+    assert en["page"]["status_code"] == ru["page"]["status_code"]
+    assert en["page"]["content_type"] == ru["page"]["content_type"]
+    assert en["page"]["size_bytes"] == ru["page"]["size_bytes"]
+    assert en["page"]["transfer_bytes"] == ru["page"]["transfer_bytes"]
+    assert en["page"]["redirect_chain"] == ru["page"]["redirect_chain"]
+
+    assert [r["rule_id"] for r in en["results"]] == [r["rule_id"] for r in ru["results"]]
+    for left, right in zip(en["results"], ru["results"], strict=True):
+        for key in ("rule_id", "category", "weight", "status", "evidence"):
+            assert left.get(key) == right.get(key), (left["rule_id"], key)
+        if left["rule_id"] == "performance.response-timing":
+            # Live request timings may differ slightly between two CLI runs.
+            assert [(m["name"], m["unit"]) for m in left["metrics"]] == [
+                (m["name"], m["unit"]) for m in right["metrics"]
+            ]
+        else:
+            assert left.get("metrics") == right.get("metrics"), left["rule_id"]
+        assert left["message"]["code"] == right["message"]["code"]
+        if left["rule_id"] == "performance.response-timing":
+            assert set(left["message"]["params"]) == set(right["message"]["params"])
+        else:
+            assert left["message"]["params"] == right["message"]["params"]
+        assert (left.get("recommendation") is None) == (right.get("recommendation") is None)
+        if left.get("recommendation") is not None:
+            assert left["recommendation"]["code"] == right["recommendation"]["code"]
+            assert left["recommendation"]["params"] == right["recommendation"]["params"]
+        assert left["title"] != right["title"] or left["rule_id"] == "category.seo"
+
+    assert [(w["code"], w["params"]) for w in en["warnings"]] == [
+        (w["code"], w["params"]) for w in ru["warnings"]
+    ]
+    assert any(
+        left["message"]["text"] != right["message"]["text"]
+        for left, right in zip(en["results"], ru["results"], strict=True)
+    )
+
+
+def test_lang_ru_localizes_runtime_error_and_warning(local_site: str) -> None:
+    result = _run(f"{local_site}/json", "--lang", "ru", "--allow-private-hosts")
+    assert result.exit_code == 1
+    assert "Ошибка [unsupported_content]" in result.stderr
+
+    result = _run(f"{local_site}/missing", "--lang", "ru", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    assert "Предупреждение: Страница вернула HTTP-статус 404." in result.stdout

@@ -84,19 +84,19 @@ class HstsRule(Rule):
 
         # Valid HSTS with sufficient max-age: PASS
         # includeSubDomains and preload are optional and context-dependent
-        notes: list[str] = []
+        flags: list[str] = []
         if has_include_subdomains:
-            notes.append("includeSubDomains")
+            flags.append("includeSubDomains")
         if has_preload:
-            notes.append("preload")
-        note_str = f" ({', '.join(notes)})" if notes else ""
+            flags.append("preload")
+        flags_str = f" ({', '.join(flags)})" if flags else ""
 
         return Finding.passed(
             Message.of(
                 "security.hsts.ok",
-                "HSTS is enabled with max-age={max_age}{note}.",
+                "HSTS is enabled with max-age={max_age} seconds{flags}.",
                 max_age=max_age,
-                note=note_str,
+                flags=flags_str,
             ),
             metrics=metrics,
             evidence=(value,),

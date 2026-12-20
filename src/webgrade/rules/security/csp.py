@@ -103,7 +103,7 @@ class CspRule(Rule):
         if has_unsafe_eval:
             issues.append("'unsafe-eval'")
         if has_wildcard:
-            issues.append("wildcard sources")
+            issues.append("*")
 
         # Empty, malformed, or ineffective policy (e.g., only 'default-src https:' or '*')
         if not directives or not has_effective or is_ineffective:

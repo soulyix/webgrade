@@ -77,16 +77,14 @@ class InlineSizeRule(Rule):
         attr_warn = style_attr_bytes >= 5000
 
         if script_fail or style_fail:
-            parts = []
-            if script_fail:
-                parts.append(f"inline scripts {inline_script_bytes} bytes")
-            if style_fail:
-                parts.append(f"inline styles {inline_style_bytes} bytes")
             return Finding.fail(
                 Message.of(
                     "performance.inline-size.fail",
-                    "Excessive inline content: {details}.",
-                    details="; ".join(parts),
+                    "Excessive inline content (scripts: {script_bytes} bytes, "
+                    "styles: {style_bytes} bytes, style attributes: {attr_bytes} bytes).",
+                    script_bytes=inline_script_bytes,
+                    style_bytes=inline_style_bytes,
+                    attr_bytes=style_attr_bytes,
                 ),
                 recommendation=Message.of(
                     "performance.inline-size.advice",
@@ -99,18 +97,14 @@ class InlineSizeRule(Rule):
             )
 
         if script_warn or style_warn or attr_warn:
-            parts = []
-            if script_warn:
-                parts.append(f"inline scripts {inline_script_bytes} bytes")
-            if style_warn:
-                parts.append(f"inline styles {inline_style_bytes} bytes")
-            if attr_warn:
-                parts.append(f"style attributes {style_attr_bytes} bytes")
             return Finding.warn(
                 Message.of(
                     "performance.inline-size.warn",
-                    "Large inline content: {details}.",
-                    details="; ".join(parts),
+                    "Large inline content (scripts: {script_bytes} bytes, "
+                    "styles: {style_bytes} bytes, style attributes: {attr_bytes} bytes).",
+                    script_bytes=inline_script_bytes,
+                    style_bytes=inline_style_bytes,
+                    attr_bytes=style_attr_bytes,
                 ),
                 recommendation=Message.of(
                     "performance.inline-size.advice",

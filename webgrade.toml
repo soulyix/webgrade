@@ -2,6 +2,11 @@
 # Place this file in your project root or pass --config /path/to/webgrade.toml
 # All settings are optional; defaults are shown in comments.
 
+# Output language for reports (text and JSON).
+# CLI: --lang
+# Values: "en", "ru"
+lang = "en"
+
 # Overall analysis deadline (wall-clock seconds). Checked between rules.
 # CLI: --deadline
 # Range: 0.1–600

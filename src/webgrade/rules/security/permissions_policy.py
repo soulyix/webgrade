@@ -83,23 +83,21 @@ class PermissionsPolicyRule(Rule):
         # Check for wildcard (allows all origins)
         for feature, allowlist in features.items():
             if allowlist.strip() == "*":
-                issues.append(f"Feature '{feature}' allows all origins ('*')")
+                issues.append(f"{feature}=*")
 
         # Only warn about unrestricted dangerous features if none are restricted
         if not restricts_dangerous:
             unrestricted_dangerous = _DANGEROUS_FEATURES - set(features.keys())
             if unrestricted_dangerous:
-                issues.append(
-                    f"{len(unrestricted_dangerous)} dangerous feature(s) unrestricted: "
-                    + ", ".join(sorted(unrestricted_dangerous)[:5])
-                    + ("..." if len(unrestricted_dangerous) > 5 else "")
-                )
+                names = sorted(unrestricted_dangerous)
+                issues.append(", ".join(names[:5]) + ("..." if len(names) > 5 else ""))
 
         if issues:
             return Finding.warn(
                 Message.of(
                     "security.permissions-policy.permissive",
-                    "Permissions-Policy is permissive: {issues}.",
+                    "Permissions-Policy is too permissive (unrestricted features or wildcards: "
+                    "{issues}).",
                     issues="; ".join(issues),
                 ),
                 recommendation=advice,

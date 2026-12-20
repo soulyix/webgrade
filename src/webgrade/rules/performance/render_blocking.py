@@ -76,16 +76,6 @@ class RenderBlockingRule(Rule):
             if href:
                 evidence.append(f'<link rel="stylesheet" href={href}>')
 
-        # Use a single template for the advice code to satisfy "one code, one template"
-        # Parameters that are not needed will be empty strings
-        script_advice_text = (
-            "Move scripts to end of <body> or add async/defer; consider type=module for ES modules."
-        )
-        style_advice_text = (
-            "Inline critical CSS for above-the-fold content; "
-            "preload non-critical stylesheets with rel=preload as=style."
-        )
-
         if total_blocking > self._MAX_SCRIPTS + self._MAX_STYLESHEETS:
             return Finding.fail(
                 Message.of(
@@ -97,10 +87,11 @@ class RenderBlockingRule(Rule):
                     stylesheets=stylesheet_count,
                 ),
                 recommendation=Message.of(
-                    "performance.render-blocking.advice",
-                    "{script_advice} {style_advice}",
-                    script_advice=script_advice_text,
-                    style_advice=style_advice_text,
+                    "performance.render-blocking.advice-both",
+                    "Move scripts to end of <body> or add async/defer; "
+                    "consider type=module for ES modules. "
+                    "Inline critical CSS for above-the-fold content; "
+                    "preload non-critical stylesheets with rel=preload as=style.",
                 ),
                 metrics=metrics,
                 evidence=tuple(evidence),
@@ -112,15 +103,44 @@ class RenderBlockingRule(Rule):
             has_styles = stylesheet_count > 0
 
             if has_scripts and has_styles:
-                script_advice = script_advice_text
-                style_advice = style_advice_text
-            elif has_scripts:
-                script_advice = script_advice_text
-                style_advice = ""
-            else:
-                script_advice = ""
-                style_advice = style_advice_text
-
+                return Finding.warn(
+                    Message.of(
+                        "performance.render-blocking.warn",
+                        "Found {count} render-blocking resources in <head> "
+                        "({scripts} scripts, {stylesheets} stylesheets).",
+                        count=total_blocking,
+                        scripts=script_count,
+                        stylesheets=stylesheet_count,
+                    ),
+                    recommendation=Message.of(
+                        "performance.render-blocking.advice-both",
+                        "Move scripts to end of <body> or add async/defer; "
+                        "consider type=module for ES modules. "
+                        "Inline critical CSS for above-the-fold content; "
+                        "preload non-critical stylesheets with rel=preload as=style.",
+                    ),
+                    metrics=metrics,
+                    evidence=tuple(evidence),
+                )
+            if has_scripts:
+                return Finding.warn(
+                    Message.of(
+                        "performance.render-blocking.warn",
+                        "Found {count} render-blocking resources in <head> "
+                        "({scripts} scripts, {stylesheets} stylesheets).",
+                        count=total_blocking,
+                        scripts=script_count,
+                        stylesheets=stylesheet_count,
+                    ),
+                    recommendation=Message.of(
+                        "performance.render-blocking.advice-scripts-only",
+                        "Move scripts to end of <body> or add async/defer; "
+                        "consider type=module for ES modules.",
+                    ),
+                    metrics=metrics,
+                    evidence=tuple(evidence),
+                )
+            # has_styles only
             return Finding.warn(
                 Message.of(
                     "performance.render-blocking.warn",
@@ -131,10 +151,9 @@ class RenderBlockingRule(Rule):
                     stylesheets=stylesheet_count,
                 ),
                 recommendation=Message.of(
-                    "performance.render-blocking.advice",
-                    "{script_advice} {style_advice}",
-                    script_advice=script_advice,
-                    style_advice=style_advice,
+                    "performance.render-blocking.advice-styles-only",
+                    "Inline critical CSS for above-the-fold content; "
+                    "preload non-critical stylesheets with rel=preload as=style.",
                 ),
                 metrics=metrics,
                 evidence=tuple(evidence),

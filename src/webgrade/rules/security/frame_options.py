@@ -46,11 +46,11 @@ class FrameOptionsRule(Rule):
         if xfo_values:
             evidence_parts.append(f"X-Frame-Options: {xfo_values[0]}")
             if xfo_value not in _XFO_VALUES:
-                issues.append(f"X-Frame-Options has invalid value '{xfo_values[0]}'")
+                issues.append(f"X-Frame-Options: {xfo_values[0]}")
         if fa_directive:
             evidence_parts.append(f"CSP frame-ancestors: {fa_directive}")
             if _WILDCARD_FA.search(fa_directive):
-                issues.append("frame-ancestors allows wildcard ('*')")
+                issues.append("frame-ancestors: *")
 
         # No protection at all (no XFO header, no frame-ancestors directive)
         if not xfo_values and not fa_directive:
@@ -78,12 +78,12 @@ class FrameOptionsRule(Rule):
 
         protection = "X-Frame-Options" if has_xfo else "CSP frame-ancestors"
         if has_xfo and has_fa:
-            protection = "X-Frame-Options and CSP frame-ancestors"
+            protection = "X-Frame-Options + CSP frame-ancestors"
 
         return Finding.passed(
             Message.of(
                 "security.frame-options.ok",
-                "Clickjacking protection is enabled via {protection}.",
+                "Clickjacking protection is enabled: {protection}.",
                 protection=protection,
             ),
             metrics=metrics,

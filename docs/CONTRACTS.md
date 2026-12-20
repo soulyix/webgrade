@@ -19,8 +19,9 @@ Message.of("seo.title.length-out-of-range", "The title is {length} characters lo
 - `code`: stable, lowercase `area.slug[.slug]` (`[a-z0-9-]` segments). **Rule messages must start with the rule id + "."**; engine messages use `engine.*` (`engine.rule-error`, `engine.http-status`, `engine.resource-unavailable`). The engine turns a rule result with a foreign code into an `ERROR` result.
 - `Message.of(code, template, /, **params)`: placeholders are plain identifiers (format specs like `{x:.1f}` allowed) and must equal the param names exactly; `text = template.format(**params)`.
 - `code` and `template` must be **string literals** (checked by `tests/test_messages.py`); one code ⇒ one template. Changing a template's meaning or placeholders ⇒ new code. Never reuse a retired code.
-- Params are the only variable parts: numbers, ids, header values, counts. Page-derived snippets belong in `evidence` (not translated).
-- Used for `Finding.message`, `Finding.recommendation`, `RuleResult.*`, `Report.warnings`. `Metric.name` is already a stable id.
+- Params are the only variable parts: numbers, ids, header values, counts, or other language-neutral tokens. Never build English prose into a param; page-derived snippets and diagnostic details belong in `evidence` (not translated).
+- Used for `Finding.message`, `Finding.recommendation`, `RuleResult.*`, `Report.warnings`. `Metric.name` is already a stable id. `engine.rule-error` carries `error_type`; the exception detail goes to `evidence`.
+- Catalogs (`src/webgrade/locales/en.json`, `ru.json`) also hold non-`Message.of` UI strings: `<rule-id>.title` for every rule, `category.<value>` for categories, `report.*` for text-report labels, and `cli.*` for CLI errors/status text. They are package data: every key/placeholder set must match across catalogs; missing keys fall back to the English source string via `render_text`.
 
 ## Rule (`rules/base.py`)
 ```python
@@ -60,7 +61,7 @@ Timings (client side, final request, pacing waits excluded, DNS/connect/TLS incl
 `HttpFetcher(config, *, transport=None)`: async context manager, one per analysis. Per-request `timeout_s`, budget `max_requests`, pacing `min_request_interval_s`, `max_concurrency`, `max_response_bytes` (decoded), `max_redirects`, `allow_private_hosts` (lexical check only), `trust_env`. **TLS verification is always on; there is no option to disable it.** Not suitable for untrusted URLs on a server (see ARCHITECTURE "Network safety").
 
 ## Config (`config.py`)
-`AnalysisConfig(http: HttpConfig, scoring: ScoringConfig, only_categories: frozenset[Category] = ∅ (all), deadline_s: float = 30)`. `deadline_s` bounds the whole analysis (fetch, prefetch, rules; checked between rules) and raises `AnalysisTimeoutError`; it complements, not replaces, `timeout_s` and `max_requests`.
+`AnalysisConfig(http: HttpConfig, scoring: ScoringConfig, only_categories: frozenset[Category] = ∅ (all), deadline_s: float = 30, lang: Literal["en", "ru"] = "en")`. `deadline_s` bounds the whole analysis (fetch, prefetch, rules; checked between rules) and raises `AnalysisTimeoutError`; it complements, not replaces, `timeout_s` and `max_requests`. `lang` selects the output language only; it never changes scores, statuses, ids, codes, params or metrics. CLI `--lang` overrides the config file's `lang`, which overrides the default.
 All models are frozen and deeply immutable (`FrozenMap` for mappings); all floats must be finite (NaN/±Infinity rejected); `Rule.weight` must be a finite number > 0.
 `ScoringConfig(status_points={PASS:1, WARN:.5, FAIL:0, SKIP:None, ERROR:None}, category_weights={} (default 1.0), grade_thresholds=(90,80,70,60))`.
 
@@ -80,9 +81,9 @@ Message = {code, text, params{}}
 ```python
 class ReportGenerator(Protocol):
     name: ClassVar[str]; file_extension: ClassVar[str]
-    def render(self, report: Report, *, verbose: bool = False) -> str: ...   # pure
+    def render(self, report: Report, *, verbose: bool = False, locale: str = "en") -> str: ...   # pure
 ```
-Register in `reporting/__init__.py::_GENERATORS`. Output must be safe for any console (ASCII) unless it is written to a file by design.
+Register in `reporting/__init__.py::_GENERATORS`. Renderers localize messages, rule titles and labels via catalogs; machine identifiers (`schema_version`, `rule_id`, `category`, `code`, `params`, metric names, statuses) and numeric values remain language-neutral and identical across locales. JSON keeps Unicode unescaped (`ensure_ascii=False`) and the text renderer sanitizes ANSI/Rich markup and control characters while preserving printable Unicode. Output must be safe for any console unless it is written to a file by design.
 
 ## Errors (`errors.py`)
 `WebGradeError` (`code`, `exit_code`) → `InvalidUrlError`(2), `AnalysisTimeoutError` (`deadline_exceeded`), `FetchError` → `FetchTimeoutError, TlsError, NetworkError, TooManyRedirectsError, UnsafeRedirectError, ResponseTooLargeError, UnsupportedContentError, RequestBudgetExceededError`; `RegistryError`, `ReportError`. `to_error_info(exc) -> ErrorInfo(code, message, exit_code)`; `pydantic.ValidationError` → `invalid_config` (2); anything else → `internal_error` (1).

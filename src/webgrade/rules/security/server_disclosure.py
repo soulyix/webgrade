@@ -58,7 +58,8 @@ class ServerDisclosureRule(Rule):
             "A generic Server header (e.g., 'nginx') without version is acceptable.",
         )
 
-        issues: list[str] = []
+        version_issues: list[str] = []
+        framework_issues: list[str] = []
         evidence_parts: list[str] = []
         metrics_list: list[Metric] = []
         has_version_leak = False
@@ -71,7 +72,7 @@ class ServerDisclosureRule(Rule):
             for pattern, name in _VERSION_PATTERNS:
                 match = pattern.search(server_lower)
                 if match and match.lastindex and match.group(1):
-                    issues.append(f"Server header reveals {name} version: {match.group(1)}")
+                    version_issues.append(f"{name} {match.group(1)}")
                     has_version_leak = True
                     break
                 elif match and not match.lastindex:
@@ -85,11 +86,11 @@ class ServerDisclosureRule(Rule):
             for pattern, name in _POWERED_BY_PATTERNS:
                 match = pattern.search(powered_lower)
                 if match and match.lastindex and match.group(1):
-                    issues.append(f"X-Powered-By reveals {name} version: {match.group(1)}")
+                    version_issues.append(f"{name} {match.group(1)}")
                     has_version_leak = True
                     break
                 elif match and not match.lastindex:
-                    issues.append(f"X-Powered-By reveals framework: {name}")
+                    framework_issues.append(name)
                     has_framework_disclosure = True
 
         metrics = (
@@ -109,7 +110,7 @@ class ServerDisclosureRule(Rule):
                 Message.of(
                     "security.server-disclosure.version-leak",
                     "Server headers disclose version information: {issues}.",
-                    issues="; ".join(issues),
+                    issues=", ".join(version_issues),
                 ),
                 recommendation=advice,
                 metrics=metrics,
@@ -121,7 +122,7 @@ class ServerDisclosureRule(Rule):
                 Message.of(
                     "security.server-disclosure.framework-leak",
                     "X-Powered-By discloses framework information: {issues}.",
-                    issues="; ".join(issues),
+                    issues=", ".join(framework_issues),
                 ),
                 recommendation=advice,
                 metrics=metrics,

@@ -89,15 +89,14 @@ class SitemapXmlRule(Rule):
             return Finding.warn(
                 Message.of(
                     "seo.sitemap-xml.parse-error",
-                    "sitemap.xml is not valid XML: {error}",
-                    error=str(e),
+                    "sitemap.xml is not valid XML.",
                 ),
                 recommendation=Message.of(
                     "seo.sitemap-xml.advice-parse-error",
                     "Fix the XML syntax error in sitemap.xml.",
                 ),
                 metrics=metrics,
-                evidence=(content[:500],),
+                evidence=(content[:500], str(e)[:160]),
             )
 
         # Check root element

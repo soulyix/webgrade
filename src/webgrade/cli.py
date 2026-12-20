@@ -17,6 +17,7 @@ from webgrade import __version__
 from webgrade.api import analyze
 from webgrade.config import AnalysisConfig, HttpConfig, load_config_file
 from webgrade.errors import ExitCode, WebGradeError, to_error_info
+from webgrade.locales import DEFAULT_LOCALE, SUPPORTED_LOCALES, load_catalog, render_text
 from webgrade.models import Category
 from webgrade.reporting import (
     available_formats,
@@ -37,6 +38,8 @@ app = typer.Typer(
     ),
 )
 
+_LANG_HELP = f"Report language: {', '.join(sorted(SUPPORTED_LOCALES))}. Default: en."
+
 
 def _version_callback(value: bool) -> None:
     if value:
@@ -44,7 +47,7 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
-def _parse_categories(values: list[str]) -> frozenset[Category]:
+def _parse_categories(values: list[str], locale: str = DEFAULT_LOCALE) -> frozenset[Category]:
     chosen: set[Category] = set()
     for value in values:
         for item in value.split(","):
@@ -56,12 +59,21 @@ def _parse_categories(values: list[str]) -> frozenset[Category]:
             except ValueError:
                 options = ", ".join(c.value for c in Category)
                 raise typer.BadParameter(
-                    f"Unknown category '{name}'. Choose from: {options}", param_hint="--only"
+                    render_text(
+                        "cli.unknown-category",
+                        "Unknown category '{name}'. Choose from: {options}",
+                        locale=locale,
+                        name=name,
+                        options=options,
+                    ),
+                    param_hint="--only",
                 ) from None
     return frozenset(chosen)
 
 
-def _parse_excluded_rules(values: list[str], registry: RuleRegistry) -> frozenset[str]:
+def _parse_excluded_rules(
+    values: list[str], registry: RuleRegistry, locale: str = DEFAULT_LOCALE
+) -> frozenset[str]:
     excluded: set[str] = set()
     for value in values:
         for item in value.split(","):
@@ -70,48 +82,90 @@ def _parse_excluded_rules(values: list[str], registry: RuleRegistry) -> frozense
                 continue
             if rule_id not in registry:
                 raise typer.BadParameter(
-                    f"Unknown rule id '{rule_id}'. Use --list-rules to see available rules.",
+                    render_text(
+                        "cli.unknown-rule",
+                        "Unknown rule id '{rule_id}'. Use --list-rules to see available rules.",
+                        locale=locale,
+                        rule_id=rule_id,
+                    ),
                     param_hint="--exclude",
                 )
             excluded.add(rule_id)
     return frozenset(excluded)
 
 
-def _load_config_file(config_file: Path | None) -> AnalysisConfig | None:
+def _load_config_file(
+    config_file: Path | None, locale: str = DEFAULT_LOCALE
+) -> AnalysisConfig | None:
     if config_file is None:
         return None
     if not config_file.exists():
-        raise typer.BadParameter(f"Config file not found: {config_file}", param_hint="--config")
+        raise typer.BadParameter(
+            render_text(
+                "cli.config-not-found",
+                "Config file not found: {path}",
+                locale=locale,
+                path=config_file,
+            ),
+            param_hint="--config",
+        )
     if not config_file.is_file():
-        raise typer.BadParameter(f"Config path is not a file: {config_file}", param_hint="--config")
+        raise typer.BadParameter(
+            render_text(
+                "cli.config-not-file",
+                "Config path is not a file: {path}",
+                locale=locale,
+                path=config_file,
+            ),
+            param_hint="--config",
+        )
     try:
         return load_config_file(config_file)
     except tomllib.TOMLDecodeError as exc:
         raise typer.BadParameter(
-            f"Invalid TOML in config file: {exc}", param_hint="--config"
+            render_text(
+                "cli.invalid-toml",
+                "Invalid TOML in config file: {error}",
+                locale=locale,
+                error=exc,
+            ),
+            param_hint="--config",
         ) from exc
     except Exception as exc:
         raise typer.BadParameter(
-            f"Failed to load config file: {exc}", param_hint="--config"
+            render_text(
+                "cli.config-load-failed",
+                "Failed to load config file: {error}",
+                locale=locale,
+                error=exc,
+            ),
+            param_hint="--config",
         ) from exc
 
 
-def _print_rules_list(console: Console, color: bool) -> None:
+def _print_rules_list(console: Console, color: bool, locale: str = DEFAULT_LOCALE) -> None:
     registry = build_default_registry()
+    catalog = load_catalog(locale)
     for rule in registry.all():
+        title = render_text(f"{rule.id}.title", rule.title, locale=locale, catalog=catalog)
         if color:
-            console.print(
-                f"  [bold]{rule.id}[/bold]  [dim]{rule.category.value}[/dim]  {rule.title}"
-            )
+            console.print(f"  [bold]{rule.id}[/bold]  [dim]{rule.category.value}[/dim]  {title}")
         else:
-            console.print(f"  {rule.id}  {rule.category.value}  {rule.title}")
+            console.print(f"  {rule.id}  {rule.category.value}  {title}")
 
 
-def _resolve_format(fmt: str | None, output: Path | None) -> str:
+def _resolve_format(fmt: str | None, output: Path | None, locale: str = DEFAULT_LOCALE) -> str:
     if fmt is not None:
         if fmt not in available_formats():
+            formats = ", ".join(available_formats())
             raise typer.BadParameter(
-                f"Unknown format '{fmt}'. Available: {', '.join(available_formats())}",
+                render_text(
+                    "cli.unknown-format",
+                    "Unknown format '{fmt}'. Available: {formats}",
+                    locale=locale,
+                    fmt=fmt,
+                    formats=formats,
+                ),
                 param_hint="--format",
             )
         return fmt
@@ -139,9 +193,18 @@ def _verbose_logging(console: Console, enabled: bool) -> Iterator[None]:
         logger.setLevel(previous_level)
 
 
-def _print_error(console: Console, exc: BaseException, verbose: bool) -> int:
+def _print_error(
+    console: Console, exc: BaseException, verbose: bool, locale: str = DEFAULT_LOCALE
+) -> int:
     info = to_error_info(exc)
-    console.print(Text(f"Error [{info.code}]: {info.message}", style="bold red"))
+    message = render_text(
+        "cli.error",
+        "Error [{code}]: {message}",
+        locale=locale,
+        code=info.code,
+        message=info.message,
+    )
+    console.print(Text(message, style="bold red"))
     if verbose and not isinstance(exc, WebGradeError):
         console.print_exception()  # must be called while the exception is being handled
     return info.exit_code
@@ -245,6 +308,10 @@ def run(
         Path | None,
         typer.Option("--config", help="Load configuration from a TOML file (webgrade.toml)."),
     ] = None,
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", help=_LANG_HELP),
+    ] = None,
     version: Annotated[
         bool,
         typer.Option(
@@ -257,38 +324,70 @@ def run(
     ] = False,
 ) -> None:
     """Analyze URL and print a report."""
+    pre_locale = lang if lang is not None and lang in SUPPORTED_LOCALES else DEFAULT_LOCALE
+
+    # Load config file early to fail fast with proper exit code and resolved language.
+    try:
+        file_config = _load_config_file(config_file, pre_locale)
+    except typer.BadParameter:
+        raise
+    except Exception as exc:
+        raise typer.BadParameter(
+            render_text(
+                "cli.config-load-failed",
+                "Failed to load config file: {error}",
+                locale=pre_locale,
+                error=exc,
+            ),
+            param_hint="--config",
+        ) from exc
+
+    # Validate and determine lang: CLI > TOML > default
+    if lang is not None:
+        if lang not in SUPPORTED_LOCALES:
+            choices = ", ".join(sorted(SUPPORTED_LOCALES))
+            error_locale = file_config.lang if file_config is not None else DEFAULT_LOCALE
+            msg = render_text(
+                "cli.unsupported-language",
+                "Unsupported language '{lang}'. Choose from: {choices}",
+                locale=error_locale,
+                lang=lang,
+                choices=choices,
+            )
+            raise typer.BadParameter(msg, param_hint="--lang")
+        resolved_lang = lang
+    elif file_config is not None:
+        resolved_lang = file_config.lang
+    else:
+        resolved_lang = DEFAULT_LOCALE
+
     registry = build_default_registry()
-    excluded_rules = _parse_excluded_rules(exclude or [], registry) if exclude else frozenset()
+    excluded_rules = (
+        _parse_excluded_rules(exclude or [], registry, resolved_lang) if exclude else frozenset()
+    )
     if excluded_rules:
         filtered_rules = [r for r in registry.all() if r.id not in excluded_rules]
         registry = RuleRegistry(filtered_rules)
 
     if list_rules:
         console = Console(stderr=True, color_system="truecolor" if not no_color else None)
-        _print_rules_list(console, not no_color)
+        _print_rules_list(console, not no_color, resolved_lang)
         raise typer.Exit(0)
 
     if url is None:
         # Show help if no URL and no special flags
-        raise typer.BadParameter("Missing argument 'URL'.", param_hint="url")
-
-    # Load config file early to fail fast with proper exit code
-    try:
-        file_config = _load_config_file(config_file)
-    except typer.BadParameter:
-        raise
-    except Exception as exc:
         raise typer.BadParameter(
-            f"Failed to load config file: {exc}", param_hint="--config"
-        ) from exc
+            render_text("cli.missing-url", "Missing argument 'URL'.", locale=resolved_lang),
+            param_hint="url",
+        )
 
     # Determine allow_private_hosts: CLI flag overrides config file
     allow_private = allow_private_hosts
     if not allow_private and file_config is not None:
         allow_private = file_config.http.allow_private_hosts
 
-    categories = _parse_categories(only or [])
-    generator = get_generator(_resolve_format(fmt, output))
+    categories = _parse_categories(only or [], resolved_lang)
+    generator = get_generator(_resolve_format(fmt, output, resolved_lang))
     console = Console(stderr=True, color_system="truecolor" if not no_color else None)
     exit_code = ExitCode.OK
 
@@ -311,16 +410,20 @@ def run(
                 scoring=file_config.scoring,
                 only_categories=categories if categories else file_config.only_categories,
                 deadline_s=deadline if deadline is not None else file_config.deadline_s,
+                lang=resolved_lang,
             )
         else:
             config = AnalysisConfig(
                 http=http,
                 only_categories=categories,
                 deadline_s=deadline if deadline is not None else 30.0,
+                lang=resolved_lang,
             )
 
         progress = (
-            console.status("Analyzing...") if console.is_terminal and not verbose else nullcontext()
+            console.status(render_text("cli.analyzing", "Analyzing...", locale=resolved_lang))
+            if console.is_terminal and not verbose
+            else nullcontext()
         )
         with _verbose_logging(console, verbose), progress:
             report = asyncio.run(analyze(url, config, registry=registry))
@@ -331,21 +434,36 @@ def run(
             and report.score.overall is not None
             and report.score.overall < fail_under
         ):
-            msg = f"Score {report.score.overall:.1f} is below threshold {fail_under}"
+            msg = render_text(
+                "cli.fail-under",
+                "Score {score:.1f} is below threshold {threshold}",
+                locale=resolved_lang,
+                score=report.score.overall,
+                threshold=fail_under,
+            )
             console.print(Text(msg, style="bold red"))
             exit_code = ExitCode.ERROR
 
-        content = generator.render(report, verbose=verbose)
+        content = generator.render(report, verbose=verbose, locale=resolved_lang)
         if output is None:
             typer.echo(content)
         else:
             write_report(output, content)
-            console.print(Text(f"Report written to {output}"))
+            console.print(
+                Text(
+                    render_text(
+                        "cli.report-written",
+                        "Report written to {path}",
+                        locale=resolved_lang,
+                        path=output,
+                    )
+                )
+            )
     except KeyboardInterrupt:
-        console.print("Interrupted.")
+        console.print(render_text("cli.interrupted", "Interrupted.", locale=resolved_lang))
         exit_code = ExitCode.INTERRUPTED
     except Exception as exc:
-        exit_code = ExitCode(_print_error(console, exc, verbose))
+        exit_code = ExitCode(_print_error(console, exc, verbose, resolved_lang))
 
     if exit_code != ExitCode.OK:
         raise typer.Exit(int(exit_code))

@@ -127,13 +127,7 @@ class LandmarksRule(Rule):
                 metrics=metrics,
             )
 
-        issues = []
-        if not has_main:
-            issues.append("missing-main")
-        if landmarks_without_names:
-            issues.append("unnamed-regions")
-
-        if issues:
+        if not has_main or landmarks_without_names:
             advice = Message.of(
                 "accessibility.landmarks.advice-incomplete",
                 "Ensure a <main> landmark exists and all region/form landmarks "
@@ -146,8 +140,8 @@ class LandmarksRule(Rule):
             return Finding.warn(
                 Message.of(
                     "accessibility.landmarks.incomplete",
-                    "Landmarks present but incomplete: {issues}.",
-                    issues=", ".join(issues),
+                    "Landmarks are present but incomplete: a <main> landmark and "
+                    "accessible names for all region/form landmarks are required.",
                 ),
                 recommendation=advice,
                 metrics=metrics,

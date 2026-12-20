@@ -574,10 +574,12 @@ def test_performance_message_params_match_text() -> None:
     assert "123" in finding.message.text
     assert "568" in finding.message.text
 
-    # ResponseTimingRule at warn threshold - uses "details" param with combined string
+    # ResponseTimingRule at warn threshold - numeric params, no preformatted English text
     finding = ResponseTimingRule().evaluate(make_ctx(GOOD_HTML, headers_ms=700, total_ms=400))
-    assert finding.message.params["details"] == "headers took 700 ms"
-    assert "700" in finding.message.text
+    assert finding.message.params["headers_ms"] == 700
+    assert finding.message.params["total_ms"] == 400
+    assert "took" not in finding.message.text
+    assert "headers 700 ms" in finding.message.text
 
     # HtmlSizeRule
     body = "<p>" + "x" * 1000 + "</p>"

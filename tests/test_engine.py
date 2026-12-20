@@ -123,8 +123,15 @@ async def test_crashing_and_misbehaving_rules_become_error_results() -> None:
     by_id = {r.rule_id: r for r in report.results}
     assert by_id["seo.crash"].status is Status.ERROR
     assert by_id["seo.crash"].message.code == "engine.rule-error"
-    assert "RuntimeError: boom" in by_id["seo.crash"].message.text
+    assert by_id["seo.crash"].message.text == "Rule crashed: RuntimeError."
     assert by_id["seo.crash"].message.params["error_type"] == "RuntimeError"
+    assert by_id["seo.crash"].evidence == ("boom",)
+    from webgrade.locales import render_message
+
+    assert (
+        render_message(by_id["seo.crash"].message, "ru")
+        == "В правиле произошла ошибка: RuntimeError."  # noqa: RUF001
+    )
     assert by_id["seo.wrong-type"].status is Status.ERROR
     assert by_id["seo.seen"].status is Status.PASS
     assert report.score.categories[0].score == 100.0  # ERROR excluded by default
@@ -368,7 +375,8 @@ async def test_rule_with_foreign_message_code_becomes_error_result() -> None:
 
     report = await _engine([Wrong()], FakeFetcher({URL: make_page()})).analyze(URL)
     assert report.results[0].status is Status.ERROR
-    assert "must start with 'seo.wrong-code.'" in report.results[0].message.text
+    assert report.results[0].message.text == "Rule crashed: ValueError."
+    assert "must start with 'seo.wrong-code.'" in report.results[0].evidence[0]
 
 
 async def test_recommendation_code_is_also_namespaced() -> None:

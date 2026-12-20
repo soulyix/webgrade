@@ -27,9 +27,9 @@ rules.base ► models, context     rules.registry ► rules.base, models, errors
 rules.<category>.* ► models, context, rules.base
 engine ► config, context, models, scoring, source, url, rules.base/registry
 http_fetcher ► config, errors, source, url          (only module using httpx)
-reporting.* ► models, errors                         (pure: Report -> str)
+reporting.* ► models, errors, locales                 (pure: Report -> str)
 api ► engine, http_fetcher, rules.builtin, config    (public facade)
-cli ► api, reporting, config, models, errors         (only module using typer/rich)
+cli ► api, reporting, config, models, errors, locales (only module using typer/rich)
 ```
 Enforced by `tests/test_architecture.py`.
 
@@ -58,7 +58,7 @@ Enforced by `tests/test_architecture.py`.
 - **Rules are sync.** They are pure CPU on an in-memory document; the engine runs them in id order.
 - **Fault isolation.** Any exception, wrong return type or message code outside the rule's namespace becomes an `ERROR` result; analysis continues.
 - **Overall deadline.** `AnalysisConfig.deadline_s` bounds fetching, prefetching and rules via `asyncio.timeout_at`; it is checked between rules (a running sync rule cannot be interrupted) and raises `AnalysisTimeoutError`. Per-request network timeouts and the request budget still apply.
-- **Localization contract.** Every user-facing string in a result is a `Message(code, text, params)`; `text` is the default English rendering produced from the template, so reports work without catalogs. Catalogs/`--lang` are a later task and must not require changes to rules.
+- **Localization contract.** Every user-facing string in a result is a `Message(code, text, params)`; `text` is the default English rendering produced from the template, so reports work without catalogs. Catalogs (`en`/`ru`) also localize rule titles, category names, report labels and CLI text; raw `Report` models stay language-neutral and rendering localizes copies.
 - **Timings.** `headers_ms` = client-side time until response headers arrive (includes DNS/connect/TLS, excludes pacing waits); `total_ms` = until the body is fully read. `headers_ms` is an approximation, not an exact TTFB, and must not be labelled as one.
 - **Encoding.** `FetchResult.text` decodes using: BOM, then HTTP `charset`, then `<meta charset>`/`http-equiv` in the first 4 KiB, then UTF-8 (invalid bytes replaced).
 - **Scoring.** `PASS=1, WARN=0.5, FAIL=0`; `SKIP`/`ERROR` are excluded from the score but counted. Configurable via `ScoringConfig.status_points` (`None` = excluded).

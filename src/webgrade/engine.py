@@ -144,7 +144,7 @@ class AnalysisEngine:
                         "engine.resource-unavailable",
                         "Could not fetch {resource}: {reason}",
                         resource=kind.value,
-                        reason=str(exc),
+                        reason=exc.code,
                     ),
                 )
 
@@ -183,10 +183,10 @@ def _run_rule(rule: Rule, ctx: AnalysisContext) -> RuleResult:
             status=Status.ERROR,
             message=Message.of(
                 "engine.rule-error",
-                "Rule crashed: {error_type}: {detail}",
+                "Rule crashed: {error_type}.",
                 error_type=type(exc).__name__,
-                detail=str(exc),
             ),
+            evidence=(str(exc)[:160],),
         )
     duration_ms = round((time.perf_counter() - started) * 1000, 3)
     logger.debug("rule %s -> %s (%.3f ms)", rule.id, finding.status.value, duration_ms)

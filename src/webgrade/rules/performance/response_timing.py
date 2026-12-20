@@ -45,32 +45,26 @@ class ResponseTimingRule(Rule):
         )
 
         if headers_fail or total_fail:
-            parts = []
-            if headers_fail:
-                parts.append(f"headers took {headers_ms:.0f} ms")
-            if total_fail:
-                parts.append(f"total took {total_ms:.0f} ms")
             return Finding.fail(
                 Message.of(
                     "performance.response-timing.fail",
-                    "Response timing exceeded failure thresholds: {details}.",
-                    details="; ".join(parts),
+                    "Response timing exceeded failure thresholds: "
+                    "headers {headers_ms:.0f} ms, total {total_ms:.0f} ms.",
+                    headers_ms=headers_ms,
+                    total_ms=total_ms,
                 ),
                 recommendation=advice,
                 metrics=metrics,
             )
 
         if headers_warn or total_warn:
-            parts = []
-            if headers_warn:
-                parts.append(f"headers took {headers_ms:.0f} ms")
-            if total_warn:
-                parts.append(f"total took {total_ms:.0f} ms")
             return Finding.warn(
                 Message.of(
                     "performance.response-timing.warn",
-                    "Response timing exceeded warning thresholds: {details}.",
-                    details="; ".join(parts),
+                    "Response timing exceeded warning thresholds: "
+                    "headers {headers_ms:.0f} ms, total {total_ms:.0f} ms.",
+                    headers_ms=headers_ms,
+                    total_ms=total_ms,
                 ),
                 recommendation=advice,
                 metrics=metrics,

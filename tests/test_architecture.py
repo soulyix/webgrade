@@ -27,7 +27,18 @@ ALLOWED: dict[str, set[str]] = {
     "webgrade.scoring": {"webgrade.models", "webgrade.config"},
     "webgrade.rules": set(),
     "webgrade.rules.base": {"webgrade.models", "webgrade.context"},
-    "webgrade.rules.registry": {"webgrade.models", "webgrade.errors", "webgrade.rules.base"},
+    "webgrade.rules.registry": {
+        "webgrade.models",
+        "webgrade.errors",
+        "webgrade.rules.base",
+    },
+    "webgrade.locales": {
+        "webgrade.models",
+        "webgrade.locales.catalog",
+        "webgrade.locales.extractor",
+    },
+    "webgrade.locales.catalog": {"webgrade.models"},
+    "webgrade.locales.extractor": {"webgrade"},
     "webgrade.engine": {
         "webgrade",
         "webgrade.config",
@@ -60,6 +71,7 @@ ALLOWED: dict[str, set[str]] = {
         "webgrade.api",
         "webgrade.config",
         "webgrade.errors",
+        "webgrade.locales",
         "webgrade.models",
         "webgrade.reporting",
         "webgrade.rules.builtin",
@@ -67,8 +79,8 @@ ALLOWED: dict[str, set[str]] = {
     },
     "webgrade.__main__": {"webgrade.cli"},
 }
-# Reporting modules: only models/errors and their own package.
-REPORTING = {"webgrade.models", "webgrade.errors", "webgrade.reporting"}
+# Reporting modules: only models/errors, locales, and their own package.
+REPORTING = {"webgrade.models", "webgrade.errors", "webgrade.locales", "webgrade.reporting"}
 # Third-party packages confined to specific modules (prefix match on module name).
 CONFINED = {
     "httpx": ("webgrade.http_fetcher",),
