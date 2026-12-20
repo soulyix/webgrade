@@ -289,13 +289,17 @@
   "category.performance": "Performance",
   "category.security": "Security Headers",
   "category.best-practices": "Best Practices",
+  "report.url": "URL: {url}",
   "report.requested": "Requested: {url}",
+  "report.http-status": "HTTP status: {status}",
+  "report.total-time": "Total response: {ms:.1f} ms",
+  "report.checks": "Checks: {count}",
   "report.overall": "Overall: {score}",
   "report.category-column": "Category",
   "report.score-column": "Score",
   "report.not-available": "n/a",
-  "report.findings": "Findings:",
-  "report.all-checks": "All checks:",
+  "report.findings": "Findings: {count}",
+  "report.all-checks": "All checks: {count}",
   "report.fix": "Fix: {text}",
   "report.warning": "Warning: {text}",
   "cli.unknown-category": "Unknown category '{name}'. Choose from: {options}",
@@ -311,5 +315,6 @@
   "cli.analyzing": "Analyzing...",
   "cli.fail-under": "Score {score:.1f} is below threshold {threshold}",
   "cli.report-written": "Report written to {path}",
-  "cli.interrupted": "Interrupted."
+  "cli.interrupted": "Interrupted.",
+  "report.summary": "Summary: {counts}"
 }

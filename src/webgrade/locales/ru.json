@@ -289,13 +289,17 @@
   "category.performance": "Производительность",
   "category.security": "Заголовки безопасности",
   "category.best-practices": "Лучшие практики",
+  "report.url": "URL: {url}",
   "report.requested": "Запрошено: {url}",
+  "report.http-status": "HTTP-статус: {status}",
+  "report.total-time": "Полный ответ: {ms:.1f} мс",
+  "report.checks": "Проверок: {count}",
   "report.overall": "Итог: {score}",
   "report.category-column": "Категория",
   "report.score-column": "Оценка",
   "report.not-available": "н/д",
-  "report.findings": "Замечания:",
-  "report.all-checks": "Все проверки:",
+  "report.findings": "Замечания: {count}",
+  "report.all-checks": "Все проверки: {count}",
   "report.fix": "Исправить: {text}",
   "report.warning": "Предупреждение: {text}",
   "cli.unknown-category": "Неизвестная категория '{name}'. Выберите из: {options}",
@@ -311,5 +315,6 @@
   "cli.analyzing": "Анализ...",
   "cli.fail-under": "Оценка {score:.1f} ниже порога {threshold}",
   "cli.report-written": "Отчёт записан в {path}",
-  "cli.interrupted": "Прервано."
+  "cli.interrupted": "Прервано.",
+  "report.summary": "Сводка: {counts}"
 }

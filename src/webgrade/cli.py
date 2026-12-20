@@ -2,11 +2,13 @@
 
 import asyncio
 import logging
+import os
+import re
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Final, Literal
 
 import typer
 from rich.console import Console
@@ -17,8 +19,14 @@ from webgrade import __version__
 from webgrade.api import analyze
 from webgrade.config import AnalysisConfig, HttpConfig, load_config_file
 from webgrade.errors import ExitCode, WebGradeError, to_error_info
-from webgrade.locales import DEFAULT_LOCALE, SUPPORTED_LOCALES, load_catalog, render_text
-from webgrade.models import Category
+from webgrade.locales import (
+    DEFAULT_LOCALE,
+    SUPPORTED_LOCALES,
+    Catalog,
+    load_catalog,
+    render_text,
+)
+from webgrade.models import Category, Report, Status
 from webgrade.reporting import (
     available_formats,
     generator_for_extension,
@@ -39,6 +47,184 @@ app = typer.Typer(
 )
 
 _LANG_HELP = f"Report language: {', '.join(sorted(SUPPORTED_LOCALES))}. Default: en."
+
+_STATUS_STYLES: Final[dict[Status, str]] = {
+    Status.PASS: "#4ade80",
+    Status.WARN: "#eab308",
+    Status.FAIL: "#f87171",
+    Status.ERROR: "#e879f9",
+    Status.SKIP: "#a1a1aa",
+}
+_GRADE_STYLES: Final[dict[str, str]] = {
+    "A": "#4ade80",
+    "B": "#a3e635",
+    "C": "#eab308",
+    "D": "#fb923c",
+    "F": "#f87171",
+}
+_TABLE_COLUMNS: Final = (
+    Status.PASS,
+    Status.WARN,
+    Status.FAIL,
+    Status.SKIP,
+    Status.ERROR,
+)
+_STATUS_LINE_PATTERN: Final = re.compile(r"^\[(PASS|WARN|FAIL|SKIP|ERROR)\]")
+_SUMMARY_TOKEN_PATTERN: Final = re.compile(r"(PASS|WARN|FAIL|SKIP|ERROR) (\d+)")
+_COUNT_LINE_PATTERN: Final = re.compile(
+    r"^(?:PASS|WARN|FAIL|SKIP|ERROR) \d+(?:\s*·?\s*(?:PASS|WARN|FAIL|SKIP|ERROR) \d+)*$"
+)
+_TABLE_GAP: Final = "  "
+_INDENT: Final = "    "
+
+
+def _grade_style(grade: str | None) -> str | None:
+    return _GRADE_STYLES.get(grade) if grade is not None else None
+
+
+def _color_system(no_color: bool) -> Literal["auto"] | None:
+    """Return Rich color system; respect --no-color and NO_COLOR."""
+    if no_color or "NO_COLOR" in os.environ:
+        return None
+    return "auto"
+
+
+def _make_console(*, stderr: bool = False, no_color: bool = False) -> Console:
+    return Console(
+        stderr=stderr,
+        color_system=_color_system(no_color),
+        highlight=False,
+        markup=False,
+        emoji=False,
+    )
+
+
+def _template(catalog: Catalog, code: str, default: str) -> str:
+    template = catalog.get_template(code)
+    return template if template is not None else default
+
+
+def _template_prefix(catalog: Catalog, code: str, default: str) -> str:
+    template = _template(catalog, code, default)
+    return template.split("{", 1)[0]
+
+
+def _separator_line(line: str) -> bool:
+    return bool(line.strip()) and set(line) <= {"-", " "}
+
+
+def _table_spans(separator: str) -> list[tuple[int, int]]:
+    return [(match.start(), match.end()) for match in re.finditer(r"-+", separator)]
+
+
+def _append_cells(
+    target: Text, line: str, spans: list[tuple[int, int]], styles: list[str | None]
+) -> None:
+    position = 0
+    for (start, end), style in zip(spans, styles, strict=False):
+        if start > position:
+            target.append(line[position:start])
+        target.append(line[start:end], style=style)
+        position = end
+    if position < len(line):
+        target.append(line[position:])
+
+
+def _append_count_tokens(target: Text, rest: str) -> None:
+    position = 0
+    for match in _SUMMARY_TOKEN_PATTERN.finditer(rest):
+        if match.start() > position:
+            target.append(rest[position : match.start()], style="dim")
+        status = Status(match.group(1))
+        count = int(match.group(2))
+        style = "dim" if count == 0 else _STATUS_STYLES[status]
+        target.append(match.group(0), style=style)
+        position = match.end()
+    if position < len(rest):
+        target.append(rest[position:], style="dim")
+
+
+def _styled_report(content: str, report: Report, locale: str = DEFAULT_LOCALE) -> Text:
+    """Apply terminal styles to an already-rendered plain text report."""
+    catalog = load_catalog(locale)
+    overall_prefix = _template_prefix(catalog, "report.overall", "Overall: {score}")
+    findings_prefix = _template_prefix(catalog, "report.findings", "Findings: {count}")
+    checks_prefix = _template_prefix(catalog, "report.all-checks", "All checks: {count}")
+    summary_prefix = _template_prefix(catalog, "report.summary", "Summary: {counts}")
+    fix_prefix = _INDENT + _template_prefix(catalog, "report.fix", "Fix: {text}")
+    category_label = render_text(
+        "report.category-column", "Category", locale=locale, catalog=catalog
+    )
+    score_label = render_text("report.score-column", "Score", locale=locale, catalog=catalog)
+    category_prefix = f"{category_label}: "
+    score_prefix = f"{score_label}: "
+
+    lines = content.split("\n")
+    table_separators = [index for index, line in enumerate(lines) if len(_table_spans(line)) >= 2]
+    header_index = table_separators[0] if table_separators else -1
+    table_end = table_separators[1] if len(table_separators) > 1 else len(lines)
+    header_line_index = header_index - 1 if header_index > 0 else -1
+    spans = _table_spans(lines[header_index]) if table_separators else []
+
+    styled = Text()
+    for index, line in enumerate(lines):
+        if index:
+            styled.append("\n")
+        if index == 0 and line.startswith("WebGrade"):
+            styled.append(line, style="bold")
+        elif _separator_line(line):
+            styled.append(line, style="dim")
+        elif line.startswith(overall_prefix):
+            styled.append(overall_prefix, style="bold")
+            styled.append(line[len(overall_prefix) :], style=_grade_style(report.score.grade))
+        elif index == header_line_index:
+            header_styles: list[str | None] = [None] * len(spans)
+            for column in range(len(spans)):
+                if column < 2:
+                    header_styles[column] = "bold"
+                else:
+                    status = _TABLE_COLUMNS[column - 2]
+                    header_styles[column] = f"bold {_STATUS_STYLES[status]}"
+            _append_cells(styled, line, spans, header_styles)
+        elif header_index < index < table_end:
+            row = index - header_index - 1
+            category = (
+                report.score.categories[row] if 0 <= row < len(report.score.categories) else None
+            )
+            row_styles: list[str | None] = [None] * len(spans)
+            for column in range(len(spans)):
+                if column == 1 and category is not None:
+                    row_styles[column] = _grade_style(category.grade)
+                elif column >= 2:
+                    status = _TABLE_COLUMNS[column - 2]
+                    cell = line[spans[column][0] : spans[column][1]]
+                    row_styles[column] = "dim" if cell.strip() == "0" else _STATUS_STYLES[status]
+            _append_cells(styled, line, spans, row_styles)
+        elif line.startswith(findings_prefix) or line.startswith(checks_prefix):
+            styled.append(line, style="bold")
+        elif line.startswith(summary_prefix):
+            styled.append(summary_prefix, style="bold")
+            _append_count_tokens(styled, line[len(summary_prefix) :])
+        elif status_match := _STATUS_LINE_PATTERN.match(line):
+            status = Status(status_match.group(1))
+            styled.append(status_match.group(0), style=_STATUS_STYLES[status])
+            styled.append(line[status_match.end() :])
+        elif line.startswith(fix_prefix):
+            styled.append(line, style="dim")
+        elif line.startswith(category_prefix):
+            styled.append(category_prefix, style="bold")
+            styled.append(line[len(category_prefix) :])
+        elif line.startswith(score_prefix):
+            styled.append(score_prefix, style="bold")
+            rest = line[len(score_prefix) :]
+            grade_match = re.search(r"\(([A-F])\)\s*$", rest)
+            style = _GRADE_STYLES.get(grade_match.group(1)) if grade_match else None
+            styled.append(rest, style=style)
+        elif _COUNT_LINE_PATTERN.match(line.strip()):
+            _append_count_tokens(styled, line)
+        else:
+            styled.append(line)
+    return styled
 
 
 def _version_callback(value: bool) -> None:
@@ -148,10 +334,12 @@ def _print_rules_list(console: Console, color: bool, locale: str = DEFAULT_LOCAL
     catalog = load_catalog(locale)
     for rule in registry.all():
         title = render_text(f"{rule.id}.title", rule.title, locale=locale, catalog=catalog)
-        if color:
-            console.print(f"  [bold]{rule.id}[/bold]  [dim]{rule.category.value}[/dim]  {title}")
-        else:
-            console.print(f"  {rule.id}  {rule.category.value}  {title}")
+        line = Text("  ")
+        line.append(rule.id, style="bold" if color else None)
+        line.append("  ")
+        line.append(rule.category.value, style="dim" if color else None)
+        line.append(f"  {title}")
+        console.print(line, soft_wrap=True)
 
 
 def _resolve_format(fmt: str | None, output: Path | None, locale: str = DEFAULT_LOCALE) -> str:
@@ -370,8 +558,9 @@ def run(
         registry = RuleRegistry(filtered_rules)
 
     if list_rules:
-        console = Console(stderr=True, color_system="truecolor" if not no_color else None)
-        _print_rules_list(console, not no_color, resolved_lang)
+        list_console = _make_console(stderr=True, no_color=no_color)
+        use_color = list_console.is_terminal and list_console.color_system is not None
+        _print_rules_list(list_console, use_color, resolved_lang)
         raise typer.Exit(0)
 
     if url is None:
@@ -388,7 +577,7 @@ def run(
 
     categories = _parse_categories(only or [], resolved_lang)
     generator = get_generator(_resolve_format(fmt, output, resolved_lang))
-    console = Console(stderr=True, color_system="truecolor" if not no_color else None)
+    console = _make_console(stderr=True, no_color=no_color)
     exit_code = ExitCode.OK
 
     try:
@@ -444,10 +633,26 @@ def run(
             console.print(Text(msg, style="bold red"))
             exit_code = ExitCode.ERROR
 
-        content = generator.render(report, verbose=verbose, locale=resolved_lang)
         if output is None:
-            typer.echo(content)
+            if generator.name == "text":
+                output_console = _make_console(no_color=no_color)
+                content = generator.render(
+                    report,
+                    verbose=verbose,
+                    locale=resolved_lang,
+                    width=output_console.width,
+                )
+                if output_console.is_terminal and output_console.color_system is not None:
+                    output_console.print(
+                        _styled_report(content, report, resolved_lang), soft_wrap=True
+                    )
+                else:
+                    typer.echo(content)
+            else:
+                content = generator.render(report, verbose=verbose, locale=resolved_lang)
+                typer.echo(content)
         else:
+            content = generator.render(report, verbose=verbose, locale=resolved_lang)
             write_report(output, content)
             console.print(
                 Text(

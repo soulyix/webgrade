@@ -39,7 +39,15 @@ class JsonReportGenerator:
     name: ClassVar[str] = "json"
     file_extension: ClassVar[str] = "json"
 
-    def render(self, report: Report, *, verbose: bool = False, locale: str = "en") -> str:
+    def render(
+        self,
+        report: Report,
+        *,
+        verbose: bool = False,
+        locale: str = "en",
+        width: int | None = None,
+    ) -> str:
+        del width  # machine-readable output is never wrapped to a terminal width
         catalog = load_catalog(locale)
         data = report.model_dump(mode="json")
         data = _localize_messages(data, locale, catalog)

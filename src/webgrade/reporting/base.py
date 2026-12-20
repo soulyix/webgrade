@@ -11,4 +11,11 @@ class ReportGenerator(Protocol):
     name: ClassVar[str]  # value of the CLI --format option
     file_extension: ClassVar[str]  # without dot; used to infer the format from --output
 
-    def render(self, report: Report, *, verbose: bool = False, locale: str = "en") -> str: ...
+    def render(
+        self,
+        report: Report,
+        *,
+        verbose: bool = False,
+        locale: str = "en",
+        width: int | None = None,
+    ) -> str: ...

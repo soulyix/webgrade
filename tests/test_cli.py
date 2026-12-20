@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -44,9 +45,71 @@ def test_verbose_before_and_after_url(local_site: str, order: str) -> None:
 def test_default_run(local_site: str) -> None:
     result = _run(local_site, "--allow-private-hosts")
     assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert lines[0] == f"WebGrade {__version__}"
+    assert lines[1] == f"URL: {local_site}/"
+    assert lines[2] == "HTTP status: 200"
+    assert lines[3].startswith("Total response: ")
+    assert lines[3].endswith(" ms")
+    assert lines[4].startswith("Checks: ")
+    assert lines[5] == "-" * 48
     assert "Overall:" in result.stdout
     assert "[FAIL] best-practices.https" in result.stdout  # local site is plain HTTP
     assert "GET" not in result.stderr
+
+
+def test_default_run_header_localized_ru(local_site: str) -> None:
+    result = _run(local_site, "--lang", "ru", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert lines[0] == f"WebGrade {__version__}"
+    assert lines[2] == "HTTP-статус: 200"
+    assert lines[3].startswith("Полный ответ: ")
+    assert lines[3].endswith(" мс")
+    assert lines[4].startswith("Проверок: ")
+
+
+@pytest.mark.parametrize(
+    ("options", "locale", "header_label", "expected_category", "absent"),
+    [
+        (("--only", "seo"), "en", "Category", "SEO", "accessibility.img-alt"),
+        (("--only", "accessibility"), "ru", "Категория", "Доступность", "seo.title"),
+        (("--exclude", "seo.title"), "en", "Category", "Best Practices", "seo.title"),
+        (("--exclude", "seo.title"), "ru", "Категория", "Лучшие практики", "seo.title"),
+    ],
+)
+def test_text_report_table_alignment_with_only_and_exclude(
+    local_site: str,
+    options: tuple[str, ...],
+    locale: str,
+    header_label: str,
+    expected_category: str,
+    absent: str,
+) -> None:
+    result = _run(
+        local_site, *options, "--lang", locale, "--allow-private-hosts"
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    header_index = next(
+        index
+        for index, line in enumerate(lines[:-1])
+        if line.startswith(header_label) and set(lines[index + 1]) <= {"-", " "}
+    )
+    header, separator = lines[header_index], lines[header_index + 1]
+    spans = [(match.start(), match.end()) for match in re.finditer(r"-+", separator)]
+    assert len(spans) == 7
+    table_rows: list[str] = []
+    for line in lines[header_index + 2 :]:
+        if line.strip() and set(line) <= {"-", " "}:
+            break
+        table_rows.append(line)
+    assert any(expected_category in row for row in table_rows)
+    assert absent not in result.stdout
+    for line in [header, *table_rows]:
+        assert len(line) == len(header)
+        for start, end in spans[1:]:
+            assert line[start:end] == line[start:end].rstrip()
 
 
 def test_only_category_and_json(local_site: str) -> None:
@@ -718,3 +781,273 @@ def test_lang_ru_localizes_runtime_error_and_warning(local_site: str) -> None:
     result = _run(f"{local_site}/missing", "--lang", "ru", "--allow-private-hosts")
     assert result.exit_code == 0, result.output
     assert "Предупреждение: Страница вернула HTTP-статус 404." in result.stdout
+
+
+def _report_from_cli(local_site: str):  # type: ignore[no-untyped-def]
+    from webgrade.models import Report
+
+    result = _run(local_site, "--format", "json", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    return Report.model_validate_json(result.stdout)
+
+
+def test_styled_report_colored_output(local_site: str) -> None:
+    import io
+
+    from rich.console import Console
+
+    from webgrade.cli import _styled_report
+    from webgrade.reporting import get_generator
+
+    report = _report_from_cli(local_site)
+    plain = get_generator("text").render(report, verbose=True)
+    styled = _styled_report(plain, report)
+    buffer = io.StringIO()
+    Console(file=buffer, force_terminal=True, color_system="truecolor", width=1000).print(
+        styled, soft_wrap=True
+    )
+    colored = buffer.getvalue()
+    assert "\x1b[" in colored
+    assert "\x1b[1m" in colored  # bold WebGrade name / headings
+    assert "\x1b[2m" in colored  # dim separators / recommendations / zero counts
+    assert "38;2;74;222;128m" in colored  # PASS / grade A (#4ade80)
+    assert "38;2;234;179;8m" in colored  # WARN / grade C (#eab308)
+    assert "38;2;248;113;113m" in colored  # FAIL / grade F (#f87171)
+    # Styling must not change the report text or structure.
+    assert re.sub(r"\x1b\[[0-9;]*m", "", colored) == plain + "\n"
+
+
+def test_styled_report_color_scheme_mappings() -> None:
+    from webgrade.cli import _GRADE_STYLES, _STATUS_STYLES
+    from webgrade.models import Status
+
+    assert _STATUS_STYLES == {
+        Status.PASS: "#4ade80",
+        Status.WARN: "#eab308",
+        Status.FAIL: "#f87171",
+        Status.ERROR: "#e879f9",
+        Status.SKIP: "#a1a1aa",
+    }
+    assert _GRADE_STYLES == {
+        "A": "#4ade80",
+        "B": "#a3e635",
+        "C": "#eab308",
+        "D": "#fb923c",
+        "F": "#f87171",
+    }
+
+
+def test_styled_report_renders_real_rich_hex_styles(local_site: str) -> None:
+    from webgrade.cli import _styled_report
+    from webgrade.models import Category, CategoryScore, Message, RuleResult, Status
+    from webgrade.reporting import get_generator
+
+    report = _report_from_cli(local_site)
+    grades = ("A", "B", "C", "D", "F")
+    counts = dict.fromkeys(Status, 1)
+    categories = tuple(
+        CategoryScore(
+            category=cat.category,
+            score=90.0 - index * 10,
+            grade=grade,
+            counts=counts if index == 0 else dict.fromkeys(Status, 0),
+        )
+        for index, (cat, grade) in enumerate(zip(report.score.categories, grades, strict=True))
+    )
+    results = tuple(
+        RuleResult(
+            rule_id=f"seo.{status.value.lower()}",
+            title="T",
+            category=Category.SEO,
+            weight=1.0,
+            status=status,
+            message=Message.of(f"seo.{status.value.lower()}-msg", "message"),
+            recommendation=Message.of(f"seo.{status.value.lower()}-fix", "fix"),
+            duration_ms=0.1,
+        )
+        for status in Status
+    )
+    report = report.model_copy(
+        update={
+            "score": report.score.model_copy(
+                update={"overall": 95.0, "grade": "A", "categories": categories}
+            ),
+            "results": results,
+        }
+    )
+    plain = get_generator("text").render(report, verbose=True)
+    styled = _styled_report(plain, report)
+    spans = [(styled.plain[span.start : span.end], span.style) for span in styled.spans]
+
+    def has_span(fragment: str, style: str, *, exact: bool = False) -> bool:
+        for text, span_style in spans:
+            value = text.strip()
+            if (value == fragment if exact else fragment in value) and span_style == style:
+                return True
+        return False
+
+    assert has_span("95.0 (A)", "#4ade80", exact=True)
+    grade_styles = {
+        "A": "#4ade80",
+        "B": "#a3e635",
+        "C": "#eab308",
+        "D": "#fb923c",
+        "F": "#f87171",
+    }
+    for grade, style in grade_styles.items():
+        assert has_span(f"({grade})", style)
+    status_styles = {
+        Status.PASS: "#4ade80",
+        Status.WARN: "#eab308",
+        Status.FAIL: "#f87171",
+        Status.ERROR: "#e879f9",
+        Status.SKIP: "#a1a1aa",
+    }
+    for status, style in status_styles.items():
+        assert has_span(status.value, f"bold {style}", exact=True)
+        assert has_span(f"[{status.value}]", style, exact=True)
+        assert has_span(f"{status.value} 1", style, exact=True)
+        assert has_span("1", style, exact=True)
+    assert has_span("0", "dim", exact=True)
+    assert has_span("·", "dim")
+    assert all(span_style == "dim" for text, span_style in spans if text and set(text) == {"-"})
+
+
+def test_no_color_disables_ansi_in_terminal(
+    local_site: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    from rich.console import Console
+
+    from webgrade.cli import _make_console, _styled_report
+    from webgrade.reporting import get_generator
+
+    report = _report_from_cli(local_site)
+    plain = get_generator("text").render(report, verbose=True)
+
+    buffer = io.StringIO()
+    Console(file=buffer, force_terminal=True, color_system=None).print(
+        _styled_report(plain, report), soft_wrap=True
+    )
+    assert "\x1b" not in buffer.getvalue()
+    assert buffer.getvalue() == plain + "\n"
+
+    monkeypatch.setenv("NO_COLOR", "")
+    assert _make_console(no_color=False).color_system is None
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert _make_console(no_color=False).color_system is None
+    no_color_result = _run(local_site, "--no-color", "--allow-private-hosts")
+    assert no_color_result.exit_code == 0, no_color_result.output
+    assert "\x1b" not in no_color_result.stdout
+    monkeypatch.delenv("NO_COLOR")
+    no_color_result = _run(local_site, "--allow-private-hosts")
+    assert no_color_result.exit_code == 0, no_color_result.output
+    assert "\x1b" not in no_color_result.stdout  # CliRunner/non-TTY
+
+
+def test_report_files_and_json_contain_no_ansi(local_site: str, tmp_path: Path) -> None:
+    text_path = tmp_path / "report.txt"
+    result = _run(local_site, "-o", str(text_path), "-f", "text", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    assert "\x1b" not in text_path.read_text(encoding="utf-8")
+    json_path = tmp_path / "report.json"
+    result = _run(local_site, "-o", str(json_path), "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    assert "\x1b" not in json_path.read_text(encoding="utf-8")
+    result = _run(local_site, "-f", "json", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    assert "\x1b" not in result.stdout
+
+
+@pytest.mark.parametrize("width", [40, 60, 80, 120])
+def test_cli_adapts_to_terminal_width(
+    local_site: str, monkeypatch: pytest.MonkeyPatch, width: int
+) -> None:
+    from webgrade.reporting.text_report import _display_width
+
+    monkeypatch.setenv("COLUMNS", str(width))
+    result = _run(local_site, "--verbose", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert lines
+    assert all(_display_width(line) <= width for line in lines)
+    assert "Category" in result.stdout or "Категория" in result.stdout
+    if width == 40:
+        assert "Category: " in result.stdout
+        assert "PASS " in result.stdout
+        assert "ERROR " in result.stdout
+    else:
+        header_index = next(
+            index
+            for index, line in enumerate(lines[:-1])
+            if line.startswith("Category") and set(lines[index + 1]) <= {"-", " "}
+        )
+        separator = lines[header_index + 1]
+        assert len(list(re.finditer(r"-+", separator))) == 7
+
+
+def test_cli_narrow_width_keeps_colors_and_no_color(local_site: str) -> None:
+    import io
+
+    from rich.console import Console
+
+    from webgrade.cli import _styled_report
+    from webgrade.reporting import get_generator
+    from webgrade.reporting.text_report import _display_width
+
+    report = _report_from_cli(local_site)
+    plain = get_generator("text").render(report, verbose=True, width=40)
+    buffer = io.StringIO()
+    Console(file=buffer, force_terminal=True, color_system="truecolor", width=40).print(
+        _styled_report(plain, report), soft_wrap=True
+    )
+    colored = buffer.getvalue()
+    assert "\x1b[" in colored
+    assert "38;2;" in colored
+    stripped = re.sub(r"\x1b\[[0-9;]*m", "", colored).rstrip("\n")
+    assert stripped == plain
+    assert all(_display_width(line) <= 40 for line in stripped.splitlines())
+
+
+def test_cli_no_color_and_no_color_env_wrap_without_ansi(
+    local_site: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from webgrade.reporting.text_report import _display_width
+
+    monkeypatch.setenv("COLUMNS", "40")
+    for env_value in (None, "1"):
+        if env_value is None:
+            monkeypatch.delenv("NO_COLOR", raising=False)
+        else:
+            monkeypatch.setenv("NO_COLOR", env_value)
+        result = _run(local_site, "--no-color", "--allow-private-hosts")
+        assert result.exit_code == 0, result.output
+        assert "\x1b" not in result.stdout
+        assert all(_display_width(line) <= 40 for line in result.stdout.splitlines())
+
+
+def test_text_file_export_ignores_terminal_width(
+    local_site: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from webgrade.reporting.text_report import _display_width
+
+    monkeypatch.setenv("COLUMNS", "40")
+    target = tmp_path / "report.txt"
+    result = _run(local_site, "-o", str(target), "-f", "text", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    content = target.read_text(encoding="utf-8")
+    lines = content.splitlines()
+    assert lines[5] == "-" * 48
+    assert any(_display_width(line) > 40 for line in lines)
+
+
+def test_json_output_ignores_terminal_width(
+    local_site: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COLUMNS", "40")
+    result = _run(local_site, "--format", "json", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["schema_version"] == 2
+    assert data["results"]

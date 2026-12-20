@@ -18,7 +18,7 @@ from webgrade.locales import (
 from webgrade.models import Category, Message
 from webgrade.rules.builtin import build_default_registry
 
-EXPECTED_CATALOG_SIZE = 313
+EXPECTED_CATALOG_SIZE = 318
 
 
 def _placeholders(template: str) -> set[str]:
@@ -214,6 +214,7 @@ def test_report_and_cli_keys_exist_in_both_catalogs() -> None:
         "report.not-available",
         "report.findings",
         "report.all-checks",
+        "report.summary",
         "report.fix",
         "report.warning",
         "cli.unknown-category",
