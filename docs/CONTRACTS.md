@@ -33,7 +33,7 @@ class Rule(ABC):
     required_resources: ClassVar[frozenset[ResourceKind]] = frozenset()
     def evaluate(self, ctx: AnalysisContext) -> Finding: ...   # sync, no I/O
 ```
-`RuleRegistry.register` validates id format, id prefix == category, non-empty title, weight > 0, uniqueness (`RegistryError`).
+`RuleRegistry.register` validates id format, id prefix == category, non-empty title, weight > 0, uniqueness (`RegistryError`). 41 built-in rules total across the 5 categories, listed explicitly in `rules/builtin.py` (no import-time registration).
 
 ## Finding / RuleResult (`models.py`)
 ```python

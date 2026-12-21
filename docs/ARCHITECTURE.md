@@ -46,7 +46,7 @@ Enforced by `tests/test_architecture.py`.
 | `rules/base.py` | `Rule` ABC, `evidence_sample` |
 | `rules/registry.py` | `RuleRegistry`: validates ids/categories/weights, rejects duplicates, `select(categories)` |
 | `rules/<category>/` | Rule modules + `RULES` tuple per package (`seo`, `accessibility`, `performance`, `security`, `best_practices`) |
-| `rules/builtin.py` | `build_default_registry()` — explicit list of all built-in rules |
+| `rules/builtin.py` | `build_default_registry()` — explicit list of all 41 built-in rules |
 | `scoring.py` | `ScoringEngine`: weighted, deterministic category/overall scores and grades |
 | `engine.py` | `AnalysisEngine`: orchestration, overall deadline, rule isolation, message-code check, resource prefetch, `Report` assembly |
 | `reporting/` | `ReportGenerator` protocol, `json`, `text`, `html` generators, format table, `write_report` |
