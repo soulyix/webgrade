@@ -9,4 +9,9 @@ dist/
 .mypy_cache/
 .ruff_cache/
 .coverage
-report.json
+
+# Generated reports
+/report-*.html
+/report-*.json
+/report-*.txt
+/report.json
