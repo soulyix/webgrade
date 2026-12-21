@@ -50,7 +50,22 @@ path = "src/webgrade/__init__.py"
 packages = ["src/webgrade"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "docs", "*.md", "LICENSE", "pyproject.toml"]
+include = [
+    "/src",
+    "/tests",
+    "/docs",
+    "/README.md",
+    "/README.ru.md",
+    "/LICENSE",
+    "/pyproject.toml",
+    "/webgrade.toml",
+]
+exclude = [
+    "/AGENTS.md",
+    "/CLAUDE.md",
+    "/docs/TASKS.md",
+    "/uv.lock",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
