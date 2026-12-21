@@ -13,19 +13,29 @@ from webgrade.models import Category
 
 runner = CliRunner()
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _strip_ansi(text: str) -> str:
+    """Remove ANSI escape sequences so --help assertions are independent of
+    Rich/Typer colour styles and terminal width."""
+    return _ANSI_RE.sub("", text)
+
 
 def _run(*args: str):  # type: ignore[no-untyped-def]
     return runner.invoke(app, list(args))
 
 
-def test_version_and_help() -> None:
+def test_version_and_help(monkeypatch: pytest.MonkeyPatch) -> None:
     result = _run("--version")
     assert result.exit_code == 0
     assert result.stdout.strip() == f"webgrade {__version__}"
+    monkeypatch.setenv("COLUMNS", "200")
     result = _run("--help")
     assert result.exit_code == 0
+    output = _strip_ansi(result.stdout)
     for option in ("--only", "--format", "--output", "--verbose", "--version"):
-        assert option in result.stdout
+        assert option in output
 
 
 def test_no_arguments_shows_help() -> None:
@@ -246,10 +256,12 @@ def test_invalid_format_is_usage_error() -> None:
     assert "Unknown format" in result.output
 
 
-def test_help_lists_html_format() -> None:
+def test_help_lists_html_format(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "200")
     result = _run("--help")
     assert result.exit_code == 0
-    format_line = next(line for line in result.stdout.splitlines() if "--format" in line)
+    output = _strip_ansi(result.stdout)
+    format_line = next(line for line in output.splitlines() if "--format" in line)
     assert "html" in format_line
 
 
@@ -475,9 +487,11 @@ def test_max_redirects_bounds_validated() -> None:
     assert _run("example.com", "--max-redirects", "21").exit_code == 2
 
 
-def test_help_includes_new_options() -> None:
+def test_help_includes_new_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "200")
     result = _run("--help")
     assert result.exit_code == 0
+    output = _strip_ansi(result.stdout)
     for option in (
         "--deadline",
         "--exclude",
@@ -488,7 +502,7 @@ def test_help_includes_new_options() -> None:
         "--max-redirects",
         "--config",
     ):
-        assert option in result.stdout
+        assert option in output
 
 
 def test_load_config_file_directly(tmp_path: Path) -> None:
