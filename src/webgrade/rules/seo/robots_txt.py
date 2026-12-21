@@ -7,7 +7,7 @@ class RobotsTxtRule(Rule):
     """Site has a robots.txt file."""
 
     id = "seo.robots-txt"
-    title = "Site has a robots.txt file"
+    title = "robots.txt"
     category = Category.SEO
     weight = 1.0
     required_resources = frozenset({ResourceKind.ROBOTS_TXT})

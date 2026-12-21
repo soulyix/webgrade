@@ -16,7 +16,7 @@ class CacheHeadersRule(Rule):
     """
 
     id = "performance.cache-headers"
-    title = "Response has appropriate cache headers"
+    title = "Cache headers"
     category = Category.PERFORMANCE
     weight = 1.5
 

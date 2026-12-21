@@ -16,7 +16,7 @@ class FormLabelsRule(Rule):
     """
 
     id = "accessibility.form-labels"
-    title = "Form controls have labels"
+    title = "Form control labels"
     category = Category.ACCESSIBILITY
     weight = 2.5
 

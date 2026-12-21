@@ -11,7 +11,7 @@ class HeadingOrderRule(Rule):
     """Headings follow a logical hierarchy without skipping levels (e.g., h1 → h3 is a skip)."""
 
     id = "accessibility.heading-order"
-    title = "Headings follow logical order"
+    title = "Heading order"
     category = Category.ACCESSIBILITY
     weight = 2.0
 

@@ -13,7 +13,7 @@ class ResponseTimingRule(Rule):
     """
 
     id = "performance.response-timing"
-    title = "Response timing is within thresholds"
+    title = "Response timing"
     category = Category.PERFORMANCE
     weight = 2.0
 

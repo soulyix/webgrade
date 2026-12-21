@@ -148,12 +148,11 @@ async def test_text_report_table_alignment(locale: str, header_label: str) -> No
 
 
 def test_format_registry() -> None:
-    assert available_formats() == ("json", "text")
+    assert available_formats() == ("html", "json", "text")
     assert generator_for_extension(".JSON") is get_generator("json")
     assert generator_for_extension("txt") is get_generator("text")
-    assert generator_for_extension("html") is None
-    with pytest.raises(ReportError):
-        get_generator("html")
+    assert generator_for_extension("HTML") is get_generator("html")
+    assert generator_for_extension("html") is get_generator("html")
 
 
 def test_write_report(tmp_path) -> None:  # type: ignore[no-untyped-def]
@@ -281,13 +280,11 @@ async def test_json_report_localizes_rule_titles_but_keeps_schema_and_ids() -> N
     data = json.loads(text)
     assert data["schema_version"] == 2
     by_id = {r["rule_id"]: r for r in data["results"]}
-    assert by_id["seo.title"]["title"] == "Страница имеет описательный <title>"
+    assert by_id["seo.title"]["title"] == "Заголовок <title>"
     assert by_id["seo.title"]["message"]["code"] == "seo.title.length-out-of-range"
     assert set(by_id["seo.title"]["message"]["params"]) == {"length", "min", "max"}
     # Raw Report model remains English.
-    assert next(r for r in report.results if r.rule_id == "seo.title").title == (
-        "Page has a descriptive <title>"
-    )
+    assert next(r for r in report.results if r.rule_id == "seo.title").title == ("Document <title>")
 
 
 async def test_json_report_machine_fields_identical_between_locales() -> None:

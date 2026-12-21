@@ -15,7 +15,7 @@ class FrameOptionsRule(Rule):
     """Pages should protect against clickjacking via X-Frame-Options or CSP frame-ancestors."""
 
     id = "security.frame-options"
-    title = "Clickjacking protection header is set"
+    title = "Clickjacking protection"
     category = Category.SECURITY
     weight = 2.0
 

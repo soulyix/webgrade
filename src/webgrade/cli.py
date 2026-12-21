@@ -437,7 +437,12 @@ def run(
     fmt: Annotated[
         str | None,
         typer.Option(
-            "--format", "-f", help="Report format: text or json. Inferred from --output if omitted."
+            "--format",
+            "-f",
+            help=(
+                f"Report format: {', '.join(available_formats())}. "
+                "Inferred from --output if omitted."
+            ),
         ),
     ] = None,
     output: Annotated[

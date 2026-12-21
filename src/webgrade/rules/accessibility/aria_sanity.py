@@ -12,7 +12,7 @@ class AriaSanityRule(Rule):
     no invalid combinations."""
 
     id = "accessibility.aria-sanity"
-    title = "ARIA attributes are valid"
+    title = "ARIA attributes"
     category = Category.ACCESSIBILITY
     weight = 2.0
 

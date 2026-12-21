@@ -10,7 +10,7 @@ class DuplicateIdsRule(Rule):
     ARIA references, fragment navigation)."""
 
     id = "accessibility.duplicate-ids"
-    title = "No duplicate IDs"
+    title = "Duplicate IDs"
     category = Category.ACCESSIBILITY
     weight = 2.5
 

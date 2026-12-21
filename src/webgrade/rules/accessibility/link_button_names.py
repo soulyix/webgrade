@@ -13,7 +13,7 @@ class LinkButtonNamesRule(Rule):
     """
 
     id = "accessibility.link-button-names"
-    title = "Links and buttons have accessible names"
+    title = "Link and button names"
     category = Category.ACCESSIBILITY
     weight = 2.0
 

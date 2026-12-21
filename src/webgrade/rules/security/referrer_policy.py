@@ -36,7 +36,7 @@ class ReferrerPolicyRule(Rule):
     """
 
     id = "security.referrer-policy"
-    title = "Referrer-Policy header is set"
+    title = "Referrer-Policy header"
     category = Category.SECURITY
     weight = 1.5
 

@@ -13,7 +13,7 @@ class LazyLoadingRule(Rule):
     """
 
     id = "performance.lazy-loading"
-    title = "Images use lazy loading where appropriate"
+    title = "Image lazy loading"
     category = Category.PERFORMANCE
     weight = 1.0
 

@@ -15,7 +15,7 @@ class LandmarksRule(Rule):
     """
 
     id = "accessibility.landmarks"
-    title = "Page has landmark regions"
+    title = "Landmark regions"
     category = Category.ACCESSIBILITY
     weight = 1.5
 

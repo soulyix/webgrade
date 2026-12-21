@@ -44,7 +44,7 @@ class CspRule(Rule):
     """Pages should send a Content-Security-Policy header with a restrictive policy."""
 
     id = "security.csp"
-    title = "Content-Security-Policy header is set"
+    title = "Content-Security-Policy header"
     category = Category.SECURITY
     weight = 2.0
 

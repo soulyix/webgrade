@@ -9,7 +9,7 @@ class ViewportRule(Rule):
     """Page has a viewport meta tag with responsive settings (width=device-width)."""
 
     id = "best-practices.viewport"
-    title = "Page has a responsive viewport meta tag"
+    title = "Viewport meta tag"
     category = Category.BEST_PRACTICES
     weight = 1.5
 

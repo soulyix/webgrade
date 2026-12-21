@@ -44,7 +44,7 @@ class ServerDisclosureRule(Rule):
     """
 
     id = "security.server-disclosure"
-    title = "Server and X-Powered-By headers do not disclose versions"
+    title = "Server and X-Powered-By headers"
     category = Category.SECURITY
     weight = 1.0
 

@@ -7,7 +7,7 @@ class SingleH1Rule(Rule):
     """Page has exactly one <h1> element."""
 
     id = "seo.single-h1"
-    title = "Page has exactly one <h1>"
+    title = "Single <h1>"
     category = Category.SEO
     weight = 2.0
 

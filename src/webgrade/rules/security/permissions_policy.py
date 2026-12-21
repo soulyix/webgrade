@@ -44,7 +44,7 @@ class PermissionsPolicyRule(Rule):
     """
 
     id = "security.permissions-policy"
-    title = "Permissions-Policy header is set"
+    title = "Permissions-Policy header"
     category = Category.SECURITY
     weight = 1.5
 

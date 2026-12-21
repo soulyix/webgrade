@@ -41,7 +41,7 @@ class DeprecatedTagsRule(Rule):
     """Page does not use deprecated/obsolete HTML tags."""
 
     id = "best-practices.deprecated-tags"
-    title = "Page avoids deprecated HTML tags"
+    title = "Deprecated HTML tags"
     category = Category.BEST_PRACTICES
     weight = 1.0
 

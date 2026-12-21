@@ -9,7 +9,7 @@ class CharsetRule(Rule):
     """Page declares a charset matching the detected encoding."""
 
     id = "best-practices.charset"
-    title = "Page declares a matching charset"
+    title = "Character encoding"
     category = Category.BEST_PRACTICES
     weight = 1.5
 

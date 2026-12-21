@@ -7,7 +7,7 @@ class CanonicalRule(Rule):
     """Page has a valid canonical link."""
 
     id = "seo.canonical"
-    title = "Page has a canonical URL"
+    title = "Canonical URL"
     category = Category.SEO
     weight = 1.5
 

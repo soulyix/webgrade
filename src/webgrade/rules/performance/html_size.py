@@ -11,7 +11,7 @@ class HtmlSizeRule(Rule):
     """HTML document size should be reasonable."""
 
     id = "performance.html-size"
-    title = "HTML document size is reasonable"
+    title = "HTML document size"
     category = Category.PERFORMANCE
     weight = 1.5
 

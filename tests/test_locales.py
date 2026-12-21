@@ -18,7 +18,7 @@ from webgrade.locales import (
 from webgrade.models import Category, Message
 from webgrade.rules.builtin import build_default_registry
 
-EXPECTED_CATALOG_SIZE = 318
+EXPECTED_CATALOG_SIZE = 351
 
 
 def _placeholders(template: str) -> set[str]:
@@ -207,7 +207,12 @@ def test_report_and_cli_keys_exist_in_both_catalogs() -> None:
     en = load_catalog("en")
     ru = load_catalog("ru")
     expected = {
+        # Text report labels.
+        "report.url",
         "report.requested",
+        "report.http-status",
+        "report.total-time",
+        "report.checks",
         "report.overall",
         "report.category-column",
         "report.score-column",
@@ -217,6 +222,40 @@ def test_report_and_cli_keys_exist_in_both_catalogs() -> None:
         "report.summary",
         "report.fix",
         "report.warning",
+        # HTML report captions.
+        "report.title",
+        "report.generated",
+        "report.http-status-label",
+        "report.total-time-label",
+        "report.bytes",
+        "report.ms",
+        "report.tool",
+        "report.page-info",
+        "report.page-url",
+        "report.requested-url",
+        "report.content-type",
+        "report.size",
+        "report.transfer-size",
+        "report.headers-time",
+        "report.redirects",
+        "report.overall-score",
+        "report.category-scores",
+        "report.rule-results",
+        "report.status",
+        "report.message",
+        "report.metrics",
+        "report.evidence",
+        "report.warnings",
+        "report.filters",
+        "report.filter-status",
+        "report.filter-category",
+        "report.filter-all-statuses",
+        "report.filter-all-categories",
+        "report.filter-search",
+        "report.filter-search-hint",
+        "report.filter-reset",
+        "report.filter-count",
+        "report.filter-empty",
         "cli.unknown-category",
         "cli.unknown-rule",
         "cli.config-not-found",

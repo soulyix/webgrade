@@ -7,7 +7,7 @@ class OpenGraphRule(Rule):
     """Page has basic Open Graph meta tags for social sharing."""
 
     id = "seo.open-graph"
-    title = "Page has basic Open Graph tags"
+    title = "Open Graph tags"
     category = Category.SEO
     weight = 1.0
 

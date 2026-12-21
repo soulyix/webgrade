@@ -17,7 +17,7 @@ class RenderBlockingRule(Rule):
     """
 
     id = "performance.render-blocking"
-    title = "No render-blocking resources in <head>"
+    title = "Render-blocking resources in <head>"
     category = Category.PERFORMANCE
     weight = 2.0
 

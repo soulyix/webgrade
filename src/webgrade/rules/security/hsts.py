@@ -13,7 +13,7 @@ class HstsRule(Rule):
     """HTTPS pages should send Strict-Transport-Security with a long max-age."""
 
     id = "security.hsts"
-    title = "Strict-Transport-Security header is set"
+    title = "Strict-Transport-Security header"
     category = Category.SECURITY
     weight = 2.0
 

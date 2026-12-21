@@ -14,7 +14,7 @@ class NoopenerRule(Rule):
     """
 
     id = "best-practices.noopener"
-    title = "Links with target=_blank use rel=noopener"
+    title = "rel=noopener for target=_blank"
     category = Category.BEST_PRACTICES
     weight = 1.5
 

@@ -9,7 +9,7 @@ class TitleRule(Rule):
     """The page needs a non-empty <title> of reasonable length."""
 
     id = "seo.title"
-    title = "Page has a descriptive <title>"
+    title = "Document <title>"
     category = Category.SEO
     weight = 2.0
 

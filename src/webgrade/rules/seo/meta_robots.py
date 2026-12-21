@@ -7,7 +7,7 @@ class MetaRobotsRule(Rule):
     """Page does not have a noindex meta robots directive (unless intentionally hidden)."""
 
     id = "seo.meta-robots"
-    title = "Page is indexable (no noindex)"
+    title = "Meta robots"
     category = Category.SEO
     weight = 2.0
 

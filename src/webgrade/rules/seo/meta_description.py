@@ -9,7 +9,7 @@ class MetaDescriptionRule(Rule):
     """Page has a meta description of reasonable length."""
 
     id = "seo.meta-description"
-    title = "Page has a meta description"
+    title = "Meta description"
     category = Category.SEO
     weight = 1.5
 

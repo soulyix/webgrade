@@ -11,7 +11,7 @@ class DoctypeRule(Rule):
     """Page has a valid HTML5 doctype declaration."""
 
     id = "best-practices.doctype"
-    title = "Page has a valid HTML5 doctype"
+    title = "HTML5 doctype"
     category = Category.BEST_PRACTICES
     weight = 1.0
 

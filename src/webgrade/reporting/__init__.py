@@ -6,11 +6,12 @@ from typing import Final
 
 from webgrade.errors import ReportError
 from webgrade.reporting.base import ReportGenerator
+from webgrade.reporting.html_report import HtmlReportGenerator
 from webgrade.reporting.json_report import JsonReportGenerator
 from webgrade.reporting.text_report import TextReportGenerator
 
 _GENERATORS: Final[MappingProxyType[str, ReportGenerator]] = MappingProxyType(
-    {g.name: g for g in (TextReportGenerator(), JsonReportGenerator())}
+    {g.name: g for g in (TextReportGenerator(), JsonReportGenerator(), HtmlReportGenerator())}
 )
 
 

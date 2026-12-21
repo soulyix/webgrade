@@ -15,7 +15,7 @@ class InlineSizeRule(Rule):
     """
 
     id = "performance.inline-size"
-    title = "Inline scripts and styles are reasonably sized"
+    title = "Inline script and style size"
     category = Category.PERFORMANCE
     weight = 1.0
 

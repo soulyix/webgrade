@@ -24,7 +24,7 @@ class HttpsRule(Rule):
     """The page must be served over HTTPS without loading insecure subresources."""
 
     id = "best-practices.https"
-    title = "Page is served over HTTPS without mixed content"
+    title = "HTTPS and mixed content"
     category = Category.BEST_PRACTICES
     weight = 3.0
 

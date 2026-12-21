@@ -9,7 +9,7 @@ class HttpStatusRule(Rule):
     """Page returns a successful (2xx) HTTP status code."""
 
     id = "best-practices.http-status"
-    title = "Page returns a successful HTTP status"
+    title = "HTTP status"
     category = Category.BEST_PRACTICES
     weight = 2.0
 

@@ -9,7 +9,7 @@ class ImgAltRule(Rule):
     """Every informative <img> needs an alt attribute (alt="" marks decorative images)."""
 
     id = "accessibility.img-alt"
-    title = "Images have alternative text"
+    title = "Image alt text"
     category = Category.ACCESSIBILITY
     weight = 2.0
 

@@ -9,7 +9,7 @@ class SitemapXmlRule(Rule):
     """Site has a sitemap.xml file."""
 
     id = "seo.sitemap-xml"
-    title = "Site has a sitemap.xml file"
+    title = "sitemap.xml"
     category = Category.SEO
     weight = 1.0
     required_resources = frozenset({ResourceKind.SITEMAP_XML})

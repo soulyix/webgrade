@@ -16,7 +16,7 @@ class FaviconRule(Rule):
     """
 
     id = "best-practices.favicon"
-    title = "Page has a valid favicon"
+    title = "Favicon"
     category = Category.BEST_PRACTICES
     weight = 1.0
     required_resources = frozenset({ResourceKind.FAVICON})

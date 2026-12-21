@@ -16,7 +16,7 @@ class CookieFlagsRule(Rule):
     """Cookies should have Secure, HttpOnly, and SameSite flags set appropriately."""
 
     id = "security.cookie-flags"
-    title = "Cookies have secure flags (Secure, HttpOnly, SameSite)"
+    title = "Cookie security flags"
     category = Category.SECURITY
     weight = 2.0
 

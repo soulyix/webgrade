@@ -14,7 +14,7 @@ class SubresourceCountRule(Rule):
     """
 
     id = "performance.subresource-count"
-    title = "Reasonable number of subresources"
+    title = "Subresource count"
     category = Category.PERFORMANCE
     weight = 1.0
 

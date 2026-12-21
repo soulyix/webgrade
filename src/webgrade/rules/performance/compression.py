@@ -11,7 +11,7 @@ class CompressionRule(Rule):
     """HTML larger than ~1.4 KB should be served with transfer compression."""
 
     id = "performance.compression"
-    title = "HTML response is compressed"
+    title = "HTML compression"
     category = Category.PERFORMANCE
     weight = 2.0
 

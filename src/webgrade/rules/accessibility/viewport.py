@@ -11,7 +11,7 @@ class ViewportRule(Rule):
     """Viewport meta tag allows user scaling (zoom) up to 200% per WCAG 1.4.4."""
 
     id = "accessibility.viewport"
-    title = "Viewport allows zoom"
+    title = "Viewport zoom"
     category = Category.ACCESSIBILITY
     weight = 2.0
 

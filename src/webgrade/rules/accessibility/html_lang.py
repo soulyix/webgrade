@@ -11,7 +11,7 @@ class HtmlLangRule(Rule):
     """Page declares a valid language via <html lang="...">."""
 
     id = "accessibility.html-lang"
-    title = "Page declares a language"
+    title = "HTML language"
     category = Category.ACCESSIBILITY
     weight = 2.0
 

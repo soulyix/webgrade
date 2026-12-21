@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 from webgrade import __version__
 from webgrade.cli import app
 from webgrade.config import load_config_file
+from webgrade.locales import load_catalog
 from webgrade.models import Category
 
 runner = CliRunner()
@@ -153,6 +154,86 @@ def test_output_file_with_explicit_text_format(local_site: str, tmp_path: Path) 
     assert target.read_text(encoding="utf-8").startswith("WebGrade")
 
 
+def test_html_format_to_stdout(local_site: str) -> None:
+    result = _run(local_site, "--format", "html", "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    assert result.stdout.startswith("<!DOCTYPE html>")
+    assert result.stdout.rstrip().endswith("</html>")
+    assert "<h2>Rule results</h2>" in result.stdout
+    assert "\x1b" not in result.stdout
+
+
+def test_output_file_infers_html_and_writes_utf8(local_site: str, tmp_path: Path) -> None:
+    target = tmp_path / "report.html"
+    result = _run(local_site, "--lang", "ru", "--output", str(target), "--allow-private-hosts")
+    assert result.exit_code == 0, result.output
+    assert result.stdout == ""
+    assert "Отчёт записан" in result.stderr
+    content = target.read_text(encoding="utf-8")
+    assert content.startswith("<!DOCTYPE html>")
+    assert '<html lang="ru">' in content
+    assert "Результаты проверок" in content
+    assert "\x1b" not in content
+
+
+def test_html_report_write_error(local_site: str, tmp_path: Path) -> None:
+    target = tmp_path / "report.html"
+    target.mkdir()
+    result = _run(local_site, "--output", str(target), "--allow-private-hosts")
+    assert result.exit_code == 1
+    assert "Error [report_error]" in result.stderr
+    assert "Traceback" not in result.output
+
+
+def test_html_with_only_exclude_and_verbose(local_site: str) -> None:
+    result = _run(
+        local_site,
+        "--format",
+        "html",
+        "--only",
+        "seo",
+        "--exclude",
+        "seo.title",
+        "--verbose",
+        "--allow-private-hosts",
+    )
+    assert result.exit_code == 0, result.output
+    assert '<span class="rule-id">seo.meta-description</span>' in result.stdout
+    assert '<span class="rule-id">seo.title</span>' not in result.stdout
+    assert "accessibility.img-alt" not in result.stdout
+    assert "Metrics" in result.stdout or "Evidence" in result.stdout
+
+
+def test_html_with_config_and_fail_under(local_site: str, tmp_path: Path) -> None:
+    config_path = tmp_path / "webgrade.toml"
+    config_path.write_text(
+        """
+lang = "ru"
+only_categories = ["seo"]
+[http]
+allow_private_hosts = true
+""",
+        encoding="utf-8",
+    )
+    target = tmp_path / "report.html"
+    result = _run(
+        local_site,
+        "--config",
+        str(config_path),
+        "--output",
+        str(target),
+        "--fail-under",
+        "100",
+    )
+    assert result.exit_code == 1
+    assert "ниже порога" in result.stderr
+    content = target.read_text(encoding="utf-8")
+    assert '<html lang="ru">' in content
+    assert '<span class="rule-id">seo.title</span>' in content
+    assert "accessibility.img-alt" not in content
+    assert "\x1b" not in content
+
+
 def test_invalid_only_is_usage_error(local_site: str) -> None:
     result = _run(local_site, "--only", "bogus")
     assert result.exit_code == 2
@@ -160,8 +241,16 @@ def test_invalid_only_is_usage_error(local_site: str) -> None:
 
 
 def test_invalid_format_is_usage_error() -> None:
-    result = _run("example.com", "--format", "html")
+    result = _run("example.com", "--format", "bogus")
     assert result.exit_code == 2
+    assert "Unknown format" in result.output
+
+
+def test_help_lists_html_format() -> None:
+    result = _run("--help")
+    assert result.exit_code == 0
+    format_line = next(line for line in result.stdout.splitlines() if "--format" in line)
+    assert "html" in format_line
 
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1/", "ftp://example.com", "javascript:alert(1)"])
@@ -633,7 +722,7 @@ def test_lang_ru_localizes_categories_and_rule_titles(local_site: str) -> None:
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     title = next(r["title"] for r in data["results"] if r["rule_id"] == "seo.title")
-    assert title == "Страница имеет описательный <title>"
+    assert title == "Заголовок <title>"
     # Machine keys stay unchanged.
     assert data["schema_version"] == 2
     assert {r["rule_id"] for r in data["results"]} >= {"seo.title", "best-practices.https"}
@@ -643,7 +732,7 @@ def test_list_rules_lang_ru_localizes_titles() -> None:
     result = _run("--list-rules", "--lang", "ru", "--no-color")
     assert result.exit_code == 0, result.output
     output = result.stdout + result.stderr
-    assert "Страница имеет описательный <title>" in output
+    assert "Заголовок <title>" in output
     assert "seo.title" in output  # rule id stays a machine key
 
 
@@ -694,7 +783,7 @@ def test_toml_lang_localizes_early_cli_errors_and_list_rules(tmp_path: Path) -> 
 
     result = _run("--list-rules", "--config", str(config_path), "--no-color")
     assert result.exit_code == 0, result.output
-    assert "Страница имеет описательный <title>" in (result.stdout + result.stderr)
+    assert "Заголовок <title>" in (result.stdout + result.stderr)
 
 
 def test_config_errors_respect_cli_lang_ru(tmp_path: Path) -> None:
@@ -719,7 +808,7 @@ def test_lang_ru_json_output_is_not_ascii_escaped(local_site: str) -> None:
     result = _run(local_site, "--lang", "ru", "--format", "json", "--allow-private-hosts")
     assert result.exit_code == 0, result.output
     assert "\\u" not in result.stdout
-    assert "Страница имеет описательный <title>" in result.stdout
+    assert "Заголовок <title>" in result.stdout
 
 
 def test_lang_json_keeps_machine_fields_identical_between_locales(local_site: str) -> None:
@@ -742,6 +831,8 @@ def test_lang_json_keeps_machine_fields_identical_between_locales(local_site: st
     assert en["page"]["transfer_bytes"] == ru["page"]["transfer_bytes"]
     assert en["page"]["redirect_chain"] == ru["page"]["redirect_chain"]
 
+    en_catalog = load_catalog("en")
+    ru_catalog = load_catalog("ru")
     assert [r["rule_id"] for r in en["results"]] == [r["rule_id"] for r in ru["results"]]
     for left, right in zip(en["results"], ru["results"], strict=True):
         for key in ("rule_id", "category", "weight", "status", "evidence"):
@@ -762,7 +853,9 @@ def test_lang_json_keeps_machine_fields_identical_between_locales(local_site: st
         if left.get("recommendation") is not None:
             assert left["recommendation"]["code"] == right["recommendation"]["code"]
             assert left["recommendation"]["params"] == right["recommendation"]["params"]
-        assert left["title"] != right["title"] or left["rule_id"] == "category.seo"
+        title_code = f"{left['rule_id']}.title"
+        assert left["title"] == en_catalog.get_template(title_code)
+        assert right["title"] == ru_catalog.get_template(title_code)
 
     assert [(w["code"], w["params"]) for w in en["warnings"]] == [
         (w["code"], w["params"]) for w in ru["warnings"]

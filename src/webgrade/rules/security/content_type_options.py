@@ -11,7 +11,7 @@ class ContentTypeOptionsRule(Rule):
     """Pages should send X-Content-Type-Options: nosniff to prevent MIME sniffing."""
 
     id = "security.content-type-options"
-    title = "X-Content-Type-Options header is set to nosniff"
+    title = "X-Content-Type-Options header"
     category = Category.SECURITY
     weight = 1.5
 
