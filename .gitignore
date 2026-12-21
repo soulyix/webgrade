@@ -15,7 +15,3 @@ dist/
 /report-*.json
 /report-*.txt
 /report.json
-
-# Local development instructions
-/AGENTS.md
-/CLAUDE.md
