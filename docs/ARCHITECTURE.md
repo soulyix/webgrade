@@ -73,6 +73,17 @@ The bundled `HttpFetcher` + `url.normalize_url` are designed for **a local CLI u
 - Limits (timeouts, size cap, request budget, deadline) bound resource use but do not make fetching safe.
 - Making it server-safe is a separate task (TASKS #14): validate the connected peer address at connect time (custom transport/resolver), disable env proxies or use an egress proxy, then add auth and rate limiting.
 
+## Static-analysis scope
+
+WebGrade performs passive, client-side static analysis of a single page chosen by the local user:
+
+- GET requests only; the HTML is fetched once, parsed once, and **JavaScript is never executed**. DOM built after load, inline event handlers, and `postMessage` channels are outside the analysis.
+- The `security` category reviews the **observed HTTP security headers only**. A high score means headers are well configured; it does not prove the site is free of application-level vulnerabilities, and a missing header does not by itself mean an exploit exists.
+- **One URL per run**: no crawling, link following, or active probing. Findings cover the fetched document plus same-origin auxiliary resources a rule explicitly declares (`robots.txt`, `sitemap.xml`, `favicon.ico`).
+- Reports and terminal output never contain raw exception text: rule crashes surface only the exception type, and verbose errors omit tracebacks, so URLs, tokens, and page data cannot leak into reports or logs.
+
+Private-address protection stays lexical and best-effort: literal private/loopback hosts, `localhost`, and `*.localhost/.local/.internal/.lan/.home.arpa` names are rejected unless `--allow-private-hosts` is set, and the check is repeated for every redirect hop. **DNS resolution, DNS rebinding, the connected peer address, and env proxies are not validated**, so the bundled client is not for untrusted URLs on a server.
+
 ## Extension points
 - **New rule:** `docs/RULES.md`.
 - **New report format:** class implementing `ReportGenerator`, add to `_GENERATORS` in `reporting/__init__.py`.

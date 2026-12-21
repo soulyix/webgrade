@@ -1,3 +1,4 @@
+import logging
 from typing import ClassVar
 
 import pytest
@@ -9,8 +10,11 @@ from webgrade.engine import AnalysisEngine
 from webgrade.errors import InvalidUrlError, UnsupportedContentError
 from webgrade.models import Category, Finding, Message, ResourceKind, Status
 from webgrade.rules.base import Rule
+from webgrade.rules.best_practices.favicon import FaviconRule
 from webgrade.rules.builtin import build_default_registry
 from webgrade.rules.registry import RuleRegistry
+from webgrade.source import FetchResult
+from webgrade.url import normalize_url
 
 URL = "https://example.com/"
 
@@ -63,6 +67,14 @@ class _NeedsRobots(Rule):
 
 def _engine(rules: list[Rule], fetcher: FakeFetcher, **cfg: object) -> AnalysisEngine:
     return AnalysisEngine(RuleRegistry(rules), fetcher, AnalysisConfig(**cfg))
+
+
+class _ValidatingFetcher(FakeFetcher):
+    """Applies the real HTTP layer's URL validation before serving a fake page."""
+
+    async def fetch(self, url: str) -> FetchResult:
+        normalized = normalize_url(url)
+        return await super().fetch(normalized)
 
 
 async def test_full_run_with_default_rules() -> None:
@@ -125,7 +137,7 @@ async def test_crashing_and_misbehaving_rules_become_error_results() -> None:
     assert by_id["seo.crash"].message.code == "engine.rule-error"
     assert by_id["seo.crash"].message.text == "Rule crashed: RuntimeError."
     assert by_id["seo.crash"].message.params["error_type"] == "RuntimeError"
-    assert by_id["seo.crash"].evidence == ("boom",)
+    assert by_id["seo.crash"].evidence == ("RuntimeError",)
     from webgrade.locales import render_message
 
     assert (
@@ -136,6 +148,48 @@ async def test_crashing_and_misbehaving_rules_become_error_results() -> None:
     assert by_id["seo.seen"].status is Status.PASS
     assert report.score.categories[0].score == 100.0  # ERROR excluded by default
     assert report.score.categories[0].counts[Status.ERROR] == 2
+
+
+async def test_error_results_add_localized_incomplete_analysis_warning() -> None:
+    from webgrade.locales import render_message
+
+    fetcher = FakeFetcher({URL: make_page()})
+    report = await _engine([_Crash(), _WrongType(), _Seen()], fetcher).analyze(URL)
+    assert [w.code for w in report.warnings] == ["engine.incomplete-analysis"]
+    warning = report.warnings[0]
+    assert warning.params["errors"] == 2
+    assert (
+        render_message(warning, "en")
+        == "Analysis is incomplete: 2 check(s) ended with an internal error."
+    )
+    assert (
+        render_message(warning, "ru")
+        == "Анализ неполный: проверок, завершившихся внутренней ошибкой: 2."
+    )
+    assert report.score.overall is not None  # errors are excluded, not fatal
+
+
+async def test_skip_is_not_reported_as_incomplete_analysis() -> None:
+    class Skipping(Rule):
+        id = "seo.skipping"
+        title = "Skipping"
+        category = Category.SEO
+
+        def evaluate(self, ctx: AnalysisContext) -> Finding:
+            return Finding.skip(Message.of("seo.skipping.skip", "not applicable"))
+
+    report = await _engine([Skipping()], FakeFetcher({URL: make_page()})).analyze(URL)
+    assert report.results[0].status is Status.SKIP
+    assert report.warnings == ()
+
+
+async def test_all_error_results_leave_the_overall_score_unavailable() -> None:
+    report = await _engine([_Crash()], FakeFetcher({URL: make_page()})).analyze(URL)
+    assert report.results[0].status is Status.ERROR
+    assert report.score.overall is None
+    assert report.score.grade is None
+    assert report.score.categories[0].score is None
+    assert report.warnings[0].params["errors"] == 1
 
 
 async def test_only_categories_filter() -> None:
@@ -241,6 +295,84 @@ async def test_favicon_resource_kind_prefetch() -> None:
     report = await _engine([_NeedsCustomFavicon()], fetcher).analyze(URL)
     assert fetcher.calls == [URL, "https://example.com/custom.ico"]
     assert report.results[0].status is Status.PASS
+
+
+async def test_favicon_data_uri_is_embedded_and_not_fetched() -> None:
+    html = (
+        '<!doctype html><html><head><link rel="icon" '
+        'href="data:image/svg+xml,%3Csvg%3E%3C/svg%3E"><title>T</title></head>'
+        "<body></body></html>"
+    )
+    fetcher = _ValidatingFetcher({URL: make_page(html)})
+    report = await _engine([FaviconRule()], fetcher).analyze(URL)
+    assert fetcher.calls == [URL]
+    assert report.warnings == ()
+    result = report.results[0]
+    assert result.status is Status.PASS
+    assert result.message.code == "best-practices.favicon.ok"
+    metrics = {m.name: m.value for m in result.metrics}
+    assert metrics["favicon_checked"] is True
+    assert metrics["favicon_accessible"] is True
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "data:image/png;base64,",
+        "data:text/plain,hello",
+        "data:image/png;base64,!!!",
+    ],
+)
+async def test_invalid_favicon_data_uri_is_not_fetched_or_passing(href: str) -> None:
+    html = (
+        '<!doctype html><html><head><link rel="icon" '
+        f'href="{href}"><title>T</title></head><body></body></html>'
+    )
+    fetcher = _ValidatingFetcher({URL: make_page(html)})
+    report = await _engine([FaviconRule()], fetcher).analyze(URL)
+    assert fetcher.calls == [URL]
+    assert report.warnings == ()
+    result = report.results[0]
+    assert result.status is Status.WARN
+    assert result.message.code == "best-practices.favicon.invalid-data"
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "javascript:alert(1)",
+        "ftp://example.com/favicon.ico",
+        "http://[",
+    ],
+)
+async def test_unsupported_or_malformed_favicon_url_does_not_abort(href: str) -> None:
+    html = (
+        '<!doctype html><html><head><link rel="icon" '
+        f'href="{href}"><title>T</title></head><body></body></html>'
+    )
+    fetcher = _ValidatingFetcher({URL: make_page(html)})
+    report = await _engine([FaviconRule()], fetcher).analyze(URL)
+    assert fetcher.calls == [URL]
+    assert [w.code for w in report.warnings] == ["engine.resource-unavailable"]
+    assert report.warnings[0].params["resource"] == "favicon.ico"
+    result = report.results[0]
+    assert result.status is Status.WARN
+    assert result.message.code == "best-practices.favicon.unchecked"
+
+
+async def test_favicon_rejected_by_url_validation_is_a_warning() -> None:
+    html = (
+        '<!doctype html><html><head><link rel="icon" '
+        'href="http://127.0.0.1/favicon.ico"><title>T</title></head>'
+        "<body></body></html>"
+    )
+    fetcher = _ValidatingFetcher({URL: make_page(html)})
+    report = await _engine([FaviconRule()], fetcher).analyze(URL)
+    assert fetcher.calls == [URL]
+    assert [w.code for w in report.warnings] == ["engine.resource-unavailable"]
+    assert report.warnings[0].params["reason"] == "invalid_url"
+    assert report.results[0].status is Status.WARN
+    assert report.results[0].message.code == "best-practices.favicon.unchecked"
 
 
 async def test_non_html_page_is_rejected() -> None:
@@ -376,7 +508,7 @@ async def test_rule_with_foreign_message_code_becomes_error_result() -> None:
     report = await _engine([Wrong()], FakeFetcher({URL: make_page()})).analyze(URL)
     assert report.results[0].status is Status.ERROR
     assert report.results[0].message.text == "Rule crashed: ValueError."
-    assert "must start with 'seo.wrong-code.'" in report.results[0].evidence[0]
+    assert report.results[0].evidence == ("ValueError",)
 
 
 async def test_recommendation_code_is_also_namespaced() -> None:
@@ -398,3 +530,31 @@ async def test_page_info_has_split_timings() -> None:
     assert report.page.headers_ms == 1.0
     assert report.page.total_ms == 2.0
     assert "elapsed_ms" not in report.page.model_dump()
+
+
+async def test_rule_crash_keeps_secrets_out_of_evidence_and_logs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A crashing rule must not leak exception text (URLs, tokens, page data) into
+    the report evidence or into debug logs."""
+    secret = "secret=token-abc-def-ghi"
+
+    class _Boom(Rule):
+        id = "security.boom"
+        title = "Boom"
+        category = Category.SECURITY
+
+        def evaluate(self, ctx: AnalysisContext) -> Finding:
+            raise RuntimeError(secret)
+
+    engine = _engine([_Boom()], FakeFetcher({URL: make_page()}))
+    with caplog.at_level(logging.DEBUG, logger="webgrade.engine"):
+        report = await engine.analyze(URL)
+
+    result = report.results[0]
+    assert result.status is Status.ERROR
+    assert result.evidence == ("RuntimeError",)
+    assert secret not in str(result.evidence)
+    for record in caplog.records:
+        assert secret not in record.getMessage()
+        assert record.exc_info is None

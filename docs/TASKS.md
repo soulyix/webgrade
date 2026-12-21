@@ -25,8 +25,9 @@ All new rules (#3–#7) MUST follow the message contract in `docs/RULES.md` (lit
 | 15 | **REST API (optional extra):** FastAPI app over `api.analyze`, `to_error_info` for errors, auth and rate limiting, new fetcher per request, `deadline_s` enforced server-side. **Must not ship before #14.** | new `server/` package, `pyproject.toml`, tests | 8, 14 |
 | 16 | **Desktop GUI:** thin client over `api.analyze` (local user, current client is acceptable) or over the REST API. | new `gui/` package | 9 |
 
-## Known limitations (see `docs/ARCHITECTURE.md` "Network safety")
+## Known limitations (see `docs/ARCHITECTURE.md` "Network safety" and "Static-analysis scope")
 - Private-address filtering is lexical; DNS resolution, rebinding, connect-time peer address and env proxies are unchecked ⇒ not for untrusted URLs on a server (#14).
 - `deadline_s` is checked between rules; a long-running rule is not interrupted.
 - `<meta charset>` is sniffed only in the first 4 KiB; no heuristic detection beyond that.
 - One page per run; no crawling by design.
+- Static analysis cannot confirm or exclude exploits: the security category reviews observed HTTP headers only, JavaScript is not executed, and there is no crawling. Rule crashes and CLI errors expose only exception type names, never exception text, so reports and logs do not leak URLs or page data.

@@ -12,11 +12,17 @@ import logging
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 from webgrade import __version__
 from webgrade.config import AnalysisConfig
 from webgrade.context import AnalysisContext, extract_favicon_url
-from webgrade.errors import AnalysisTimeoutError, FetchError, UnsupportedContentError
+from webgrade.errors import (
+    AnalysisTimeoutError,
+    FetchError,
+    InvalidUrlError,
+    UnsupportedContentError,
+)
 from webgrade.models import (
     Finding,
     Message,
@@ -92,6 +98,15 @@ class AnalysisEngine:
         # Check deadline after all rules complete (last rule may have taken long)
         if loop.time() >= deadline_at:
             raise _deadline_error(self._config.deadline_s)
+        error_count = sum(1 for result in results if result.status is Status.ERROR)
+        if error_count:
+            warnings.append(
+                Message.of(
+                    "engine.incomplete-analysis",
+                    "Analysis is incomplete: {errors} check(s) ended with an internal error.",
+                    errors=error_count,
+                )
+            )
         return Report(
             tool_version=__version__,
             generated_at=datetime.now(UTC),
@@ -125,28 +140,42 @@ class AnalysisEngine:
 
         base = origin(page.final_url)
 
-        # Determine favicon URL if any rule needs it
+        # Determine favicon URL if any rule needs it. Embedded data: icons need no
+        # network request; unsupported or malformed URLs become a warning.
         favicon_url: str | None = None
+        favicon_error: str | None = None
+        favicon_embedded = False
         if ResourceKind.FAVICON in kinds:
-            favicon_url = extract_favicon_url(page.text, page.final_url)
+            try:
+                candidate = extract_favicon_url(page.text, page.final_url)
+                scheme = urlsplit(candidate).scheme.lower()
+            except ValueError:
+                favicon_error = InvalidUrlError.code
+            else:
+                if scheme == "data":
+                    favicon_embedded = True
+                elif scheme in ("http", "https"):
+                    favicon_url = candidate
+                else:
+                    favicon_error = InvalidUrlError.code
 
         async def load(kind: ResourceKind) -> tuple[str, FetchResult | None, Message | None]:
             """Returns (resource_key, result, error)."""
+            key = "favicon" if kind is ResourceKind.FAVICON else kind.value
+            if kind is ResourceKind.FAVICON:
+                if favicon_error is not None:
+                    return key, None, _resource_unavailable(kind, favicon_error)
+                if favicon_embedded:
+                    return key, None, None
             try:
-                if kind is ResourceKind.FAVICON and favicon_url is not None:
-                    return "favicon", await self._fetcher.fetch(favicon_url), None
-                return kind.value, await self._fetcher.fetch(base + kind.path), None
-            except FetchError as exc:  # auxiliary resources are best-effort
-                return (
-                    kind.value,
-                    None,
-                    Message.of(
-                        "engine.resource-unavailable",
-                        "Could not fetch {resource}: {reason}",
-                        resource=kind.value,
-                        reason=exc.code,
-                    ),
+                target = (
+                    favicon_url
+                    if kind is ResourceKind.FAVICON and favicon_url is not None
+                    else base + kind.path
                 )
+                return key, await self._fetcher.fetch(target), None
+            except (FetchError, InvalidUrlError) as exc:  # auxiliary resources are best-effort
+                return key, None, _resource_unavailable(kind, exc.code)
 
         outcomes = await asyncio.gather(*(load(kind) for kind in kinds))
         resources: dict[str, FetchResult] = {}
@@ -156,6 +185,15 @@ class AnalysisEngine:
             if error is not None:
                 warnings.append(error)
         return resources
+
+
+def _resource_unavailable(kind: ResourceKind, reason: str) -> Message:
+    return Message.of(
+        "engine.resource-unavailable",
+        "Could not fetch {resource}: {reason}",
+        resource=kind.value,
+        reason=reason,
+    )
 
 
 def _deadline_error(deadline_s: float) -> AnalysisTimeoutError:
@@ -178,7 +216,10 @@ def _run_rule(rule: Rule, ctx: AnalysisContext) -> RuleResult:
             raise TypeError(f"evaluate() must return Finding, got {type(finding).__name__}")
         _check_codes(rule, finding)
     except Exception as exc:  # a faulty rule must never abort the analysis
-        logger.debug("rule %s crashed", rule.id, exc_info=True)
+        # Never log the traceback (it may hold local variables such as URLs or page
+        # data) and never put the exception text into evidence: reports are serialized
+        # and may be shared. Only the exception type name is safe to surface.
+        logger.debug("rule %s crashed: %s", rule.id, type(exc).__name__)
         finding = Finding(
             status=Status.ERROR,
             message=Message.of(
@@ -186,7 +227,7 @@ def _run_rule(rule: Rule, ctx: AnalysisContext) -> RuleResult:
                 "Rule crashed: {error_type}.",
                 error_type=type(exc).__name__,
             ),
-            evidence=(str(exc)[:160],),
+            evidence=(type(exc).__name__,),
         )
     duration_ms = round((time.perf_counter() - started) * 1000, 3)
     logger.debug("rule %s -> %s (%.3f ms)", rule.id, finding.status.value, duration_ms)

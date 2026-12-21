@@ -143,6 +143,33 @@ def test_render_blocking_evidence() -> None:
     assert "b.css" in finding.evidence[1]
 
 
+@pytest.mark.parametrize(
+    ("head", "code"),
+    [
+        (
+            '<link rel="stylesheet" href="a.css">',
+            "performance.render-blocking.advice-styles-only",
+        ),
+        (
+            '<script src="a.js"></script><link rel="stylesheet" href="b.css">',
+            "performance.render-blocking.advice-both",
+        ),
+        (
+            '<script src="a.js"></script><script src="b.js"></script>'
+            '<script src="c.js"></script><link rel="stylesheet" href="a.css">'
+            '<link rel="stylesheet" href="b.css">',
+            "performance.render-blocking.advice-both",
+        ),
+    ],
+)
+def test_render_blocking_advice_applies_preloaded_styles(head: str, code: str) -> None:
+    finding = RenderBlockingRule().evaluate(make_ctx(_page("<p>hi</p>", head)))
+    assert finding.recommendation is not None
+    assert finding.recommendation.code == code
+    assert "rel=stylesheet" in finding.recommendation.text
+    assert "onload" in finding.recommendation.text
+
+
 # --- LazyLoadingRule ---
 
 
@@ -170,6 +197,17 @@ def test_lazy_loading_warn_many_non_lazy() -> None:
     body = "".join([f'<img src="img{i}.png">' for i in range(5)])
     ctx = make_ctx(_page(body))
     assert LazyLoadingRule().evaluate(ctx).status is Status.WARN
+
+
+def test_lazy_loading_warn_mentions_static_analysis_once() -> None:
+    body = "".join([f'<img src="img{i}.png">' for i in range(5)])
+    ctx = make_ctx(_page(body))
+    finding = LazyLoadingRule().evaluate(ctx)
+    assert finding.recommendation is not None
+    combined = f"{finding.message.text} {finding.recommendation.text}"
+    assert combined.count("Static analysis cannot determine") == 1
+    assert "Static analysis cannot determine" in finding.message.text
+    assert "Static analysis cannot determine" not in finding.recommendation.text
 
 
 def test_lazy_loading_metrics() -> None:

@@ -114,9 +114,14 @@ def test_html_lang_metrics() -> None:
             '<div aria-hidden="true"><form><input name="name"></form></div>',
             Status.SKIP,
         ),
+        # role=presentation/none does not hide descendants from the accessibility tree
         (
             '<div role="presentation"><form><input name="name"></form></div>',
-            Status.SKIP,
+            Status.FAIL,
+        ),
+        (
+            '<div role="none"><form><input name="name"></form></div>',
+            Status.FAIL,
         ),
         (
             '<div style="display:none"><form><input name="name"></form></div>',
@@ -173,11 +178,23 @@ def test_form_labels_metrics() -> None:
         ('<a href="/">Learn more</a>', Status.WARN),
         # Skip: anchors without href
         ('<a name="anchor">Anchor</a>', Status.SKIP),
-        # Disabled/hidden - skipped (including ancestor aria-hidden, role=presentation)
+        # Disabled/hidden - skipped (including ancestor aria-hidden)
         ('<a href="/" disabled>Link</a>', Status.SKIP),
         ('<button aria-hidden="true">Hidden</button>', Status.SKIP),
         ('<div aria-hidden="true"><a href="/">Link</a></div>', Status.SKIP),
-        ('<div role="presentation"><a href="/">Link</a></div>', Status.SKIP),
+        # role=presentation/none does not hide descendants from the accessibility tree
+        ('<div role="presentation"><a href="/">Home</a></div>', Status.PASS),
+        ('<div role="none"><a href="/">Home</a></div>', Status.PASS),
+        ('<div role="presentation"><a href="/"></a></div>', Status.FAIL),
+        ('<div role="none"><button></button></div>', Status.FAIL),
+        (
+            '<div role="presentation"><a href="/" style="display:none">Link</a></div>',
+            Status.SKIP,
+        ),
+        (
+            '<div role="none"><button aria-hidden="true">Hidden</button></div>',
+            Status.SKIP,
+        ),
         ('<div style="display:none"><a href="/">Link</a></div>', Status.SKIP),
         ('<div style="visibility:hidden"><a href="/">Link</a></div>', Status.SKIP),
         # No elements

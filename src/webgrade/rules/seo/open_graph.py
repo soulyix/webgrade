@@ -11,9 +11,9 @@ class OpenGraphRule(Rule):
     category = Category.SEO
     weight = 1.0
 
-    # og:description is optional per Open Graph spec; og:image is strongly recommended
-    _REQUIRED_PROPERTIES: tuple[str, ...] = ("og:title", "og:type", "og:url")
-    _RECOMMENDED_PROPERTIES: tuple[str, ...] = ("og:image", "og:description")
+    # og:description is optional per Open Graph spec; og:image is a basic required property
+    _REQUIRED_PROPERTIES: tuple[str, ...] = ("og:title", "og:type", "og:url", "og:image")
+    _RECOMMENDED_PROPERTIES: tuple[str, ...] = ("og:description",)
 
     def evaluate(self, ctx: AnalysisContext) -> Finding:
         found: dict[str, str] = {}
@@ -42,7 +42,7 @@ class OpenGraphRule(Rule):
                 ),
                 recommendation=Message.of(
                     "seo.open-graph.advice-missing-required",
-                    "Add the required Open Graph meta tags: og:title, og:type, og:url.",
+                    "Add the required Open Graph meta tags: og:title, og:type, og:url, og:image.",
                 ),
                 metrics=metrics,
                 evidence=tuple(found.values()) if found else (),
@@ -114,7 +114,7 @@ class OpenGraphRule(Rule):
             pass  # If parsing fails, skip this check
 
         # All required present and valid - PASS
-        # Missing og:image or og:description is reported in metrics but doesn't affect status
+        # Missing og:description is reported in metrics but doesn't affect status
         return Finding.passed(
             Message.of("seo.open-graph.ok", "All required Open Graph tags are present."),
             metrics=metrics,

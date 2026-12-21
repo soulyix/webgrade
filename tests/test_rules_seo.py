@@ -152,7 +152,7 @@ def test_meta_robots_metrics() -> None:
 
 
 # --- OpenGraphRule tests ---
-# og:description is now optional, og:image is recommended
+# og:image is required, og:description is optional
 
 
 @pytest.mark.parametrize(
@@ -162,6 +162,7 @@ def test_meta_robots_metrics() -> None:
             '<meta property="og:title" content="Title">'
             '<meta property="og:type" content="website">'
             '<meta property="og:url" content="https://example.com/">'
+            '<meta property="og:image" content="https://example.com/img.png">'
             '<meta property="og:description" content="Description">',
             Status.PASS,
         ),
@@ -169,14 +170,22 @@ def test_meta_robots_metrics() -> None:
             '<meta property="og:title" content="Title">'
             '<meta property="og:type" content="article">'
             '<meta property="og:url" content="https://example.com/">'
+            '<meta property="og:image" content="https://example.com/img.png">'
             '<meta property="og:description" content="Description">',
             Status.PASS,
         ),
         (
             '<meta property="og:title" content="Title">'
             '<meta property="og:type" content="website">'
+            '<meta property="og:url" content="https://example.com/">'
+            '<meta property="og:description" content="Description">',
+            Status.WARN,  # missing og:image (required)
+        ),
+        (
+            '<meta property="og:title" content="Title">'
+            '<meta property="og:type" content="website">'
             '<meta property="og:url" content="https://example.com/">',
-            Status.PASS,  # og:description optional
+            Status.WARN,  # missing og:image (required)
         ),
         (
             '<meta property="og:title" content="Title">'
@@ -189,6 +198,7 @@ def test_meta_robots_metrics() -> None:
             '<meta property="og:title" content="Title">'
             '<meta property="og:type" content="invalid-type">'
             '<meta property="og:url" content="https://example.com/">'
+            '<meta property="og:image" content="https://example.com/img.png">'
             '<meta property="og:description" content="Description">',
             Status.WARN,
         ),
@@ -196,11 +206,14 @@ def test_meta_robots_metrics() -> None:
             '<meta property="og:title" content="Title">'
             '<meta property="og:type" content="website">'
             '<meta property="og:url" content="https://other.com/">'
+            '<meta property="og:image" content="https://example.com/img.png">'
             '<meta property="og:description" content="Description">',
             Status.WARN,
         ),
         (
-            '<meta property="og:title" content="Title"><meta property="og:type" content="website">',
+            '<meta property="og:title" content="Title">'
+            '<meta property="og:type" content="website">'
+            '<meta property="og:image" content="https://example.com/img.png">',
             Status.WARN,  # missing og:url (required)
         ),
         ("", Status.WARN),  # all required missing
@@ -218,17 +231,35 @@ def test_open_graph_metrics() -> None:
         '<meta property="og:title" content="Title">'
         '<meta property="og:type" content="website">'
         '<meta property="og:url" content="https://example.com/">'
+        '<meta property="og:image" content="https://example.com/img.png">'
         '<meta property="og:description" content="Description">'
     )
     finding = OpenGraphRule().evaluate(make_ctx(_page("", head)))
     assert finding.metrics[0].name == "og_tags_present"
-    assert finding.metrics[0].value == 4
+    assert finding.metrics[0].value == 5
     assert finding.metrics[1].name == "og_tags_missing_required"
     assert finding.metrics[1].value == 0
     assert finding.metrics[2].name == "og_has_image"
-    assert finding.metrics[2].value is False  # no og:image
+    assert finding.metrics[2].value is True
     assert finding.metrics[3].name == "og_has_description"
     assert finding.metrics[3].value is True  # og:description present
+
+
+def test_open_graph_missing_image_is_required() -> None:
+    head = (
+        '<meta property="og:title" content="Title">'
+        '<meta property="og:type" content="website">'
+        '<meta property="og:url" content="https://example.com/">'
+        '<meta property="og:description" content="Description">'
+    )
+    finding = OpenGraphRule().evaluate(make_ctx(_page("", head), url="https://example.com/"))
+    assert finding.status is Status.WARN
+    assert finding.message.code == "seo.open-graph.missing-required"
+    assert "og:image" in str(finding.message.params["missing"])
+    assert finding.recommendation is not None
+    assert "og:image" in finding.recommendation.text
+    metrics = {m.name: m.value for m in finding.metrics}
+    assert metrics["og_tags_missing_required"] == 1
 
 
 # --- RobotsTxtRule tests ---
@@ -238,7 +269,10 @@ def test_robots_txt_missing_404() -> None:
     page = make_page(GOOD_HTML, url="https://example.com/")
     # robots.txt returns 404
     robots_page = make_page(
-        "", url="https://example.com/robots.txt", status=404, content_type="text/plain"
+        "Not Found",
+        url="https://example.com/robots.txt",
+        status=404,
+        content_type="text/plain",
     )
     fetcher = FakeFetcher(
         {"https://example.com/": page, "https://example.com/robots.txt": robots_page}
@@ -250,6 +284,8 @@ def test_robots_txt_missing_404() -> None:
         result = next(r for r in report.results if r.rule_id == "seo.robots-txt")
         assert result.status is Status.WARN  # missing -> WARN (contextual)
         assert result.message.code == "seo.robots-txt.missing"
+        metrics = {m.name: m.value for m in result.metrics}
+        assert metrics["robots_txt_size"] == 0
 
     asyncio.run(run())
 
@@ -304,7 +340,10 @@ def test_robots_txt_empty() -> None:
 def test_sitemap_xml_missing_404() -> None:
     page = make_page(GOOD_HTML, url="https://example.com/")
     sitemap_page = make_page(
-        "", url="https://example.com/sitemap.xml", status=404, content_type="application/xml"
+        "Not Found",
+        url="https://example.com/sitemap.xml",
+        status=404,
+        content_type="application/xml",
     )
     fetcher = FakeFetcher(
         {"https://example.com/": page, "https://example.com/sitemap.xml": sitemap_page}
@@ -316,6 +355,8 @@ def test_sitemap_xml_missing_404() -> None:
         result = next(r for r in report.results if r.rule_id == "seo.sitemap-xml")
         assert result.status is Status.WARN  # missing -> WARN (contextual)
         assert result.message.code == "seo.sitemap-xml.missing"
+        metrics = {m.name: m.value for m in result.metrics}
+        assert metrics["sitemap_xml_size"] == 0
 
     asyncio.run(run())
 

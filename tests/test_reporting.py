@@ -6,7 +6,7 @@ import pytest
 from helpers import FakeFetcher, make_page
 from webgrade.engine import AnalysisEngine
 from webgrade.errors import ReportError
-from webgrade.models import Category, Message, Metric, Report, RuleResult, Status
+from webgrade.models import Category, Message, Metric, Report, RuleResult, ScoreCard, Status
 from webgrade.reporting import (
     available_formats,
     generator_for_extension,
@@ -161,6 +161,58 @@ def test_write_report(tmp_path) -> None:  # type: ignore[no-untyped-def]
     assert target.read_text(encoding="utf-8") == "{}\n"
     with pytest.raises(ReportError):
         write_report(tmp_path, "{}")  # a directory
+
+
+_INCOMPLETE_WARNING = Message.of(
+    "engine.incomplete-analysis",
+    "Analysis is incomplete: {errors} check(s) ended with an internal error.",
+    errors=1,
+)
+
+
+@pytest.mark.parametrize(
+    ("locale", "warning_text", "not_available"),
+    [
+        (
+            "en",
+            "Analysis is incomplete: 1 check(s) ended with an internal error.",
+            "n/a",
+        ),
+        (
+            "ru",
+            "Анализ неполный: проверок, завершившихся внутренней ошибкой: 1.",
+            "н/д",
+        ),
+    ],
+)
+async def test_incomplete_analysis_warning_and_missing_score_in_all_formats(
+    locale: str, warning_text: str, not_available: str
+) -> None:
+    base = await _report()
+    report = base.model_copy(
+        update={
+            "warnings": (_INCOMPLETE_WARNING,),
+            "score": ScoreCard(overall=None, grade=None, categories=base.score.categories),
+        }
+    )
+
+    text = get_generator("text").render(report, locale=locale)
+    assert warning_text in text
+    assert not_available in text
+
+    html = get_generator("html").render(report, locale=locale)
+    assert warning_text in html
+    assert not_available in html
+
+    data = json.loads(get_generator("json").render(report, locale=locale))
+    assert data["score"]["overall"] is None
+    assert data["warnings"] == [
+        {
+            "code": "engine.incomplete-analysis",
+            "text": warning_text,
+            "params": {"errors": 1},
+        }
+    ]
 
 
 async def test_text_report_localized_headings_labels_and_categories() -> None:

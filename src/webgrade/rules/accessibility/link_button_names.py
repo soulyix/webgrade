@@ -73,12 +73,6 @@ class LinkButtonNamesRule(Rule):
                 return True
         if str(element.get("aria-hidden", "")).lower() == "true":
             return True
-        # Check role presentation/none on element or ancestor
-        for el in element.parents:
-            if str(el.get("role", "")).lower() in ("presentation", "none"):
-                return True
-        if str(element.get("role", "")).lower() in ("presentation", "none"):
-            return True
         # Check for display: none or visibility: hidden via inline style (basic check)
         for el in element.parents:
             style = str(el.get("style", ""))

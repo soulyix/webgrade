@@ -716,3 +716,69 @@ def test_best_practices_favicon() -> None:
     # Check that favicon_url metric reflects the custom href
     metrics = {m.name: m.value for m in finding.metrics}
     assert metrics["favicon_url"] == "https://example.com/custom-icon.png"
+
+    # Embedded data: favicon is valid without a network resource
+    html_data_favicon = (
+        '<!doctype html><html><head><link rel="icon" '
+        'href="data:image/png;base64,AAAA"><title>T</title></head><body></body></html>'
+    )
+    ctx = AnalysisContext(make_page(html_data_favicon))
+    finding = rule.evaluate(ctx)
+    assert finding.status is Status.PASS
+    assert finding.message.code == "best-practices.favicon.ok"
+
+    # Malformed href does not crash the rule
+    html_malformed_favicon = (
+        '<!doctype html><html><head><link rel="icon" href="http://[">'
+        "<title>T</title></head><body></body></html>"
+    )
+    ctx = AnalysisContext(make_page(html_malformed_favicon))
+    finding = rule.evaluate(ctx)
+    assert finding.status is Status.WARN
+    assert finding.message.code == "best-practices.favicon.unchecked"
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "data:image/png;base64,AAAA",
+        "data:image/svg+xml,%3Csvg%3E%3C/svg%3E",
+        "data:image/svg+xml;charset=utf-8,<svg></svg>",
+        "data:IMAGE/GIF;base64,AAAA",
+    ],
+)
+def test_favicon_valid_data_url_passes_without_resource(href: str) -> None:
+    html = (
+        '<!doctype html><html><head><link rel="icon" '
+        f'href="{href}"><title>T</title></head><body></body></html>'
+    )
+    finding = FaviconRule().evaluate(make_ctx(html))
+    assert finding.status is Status.PASS
+    assert finding.message.code == "best-practices.favicon.ok"
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "data:",
+        "data:image/png",
+        "data:image/png,",
+        "data:image/png;base64,",
+        "data:text/plain,hello",
+        "data:;base64,AAAA",
+        "data:image/,AAAA",
+        "data:image/png;base64,!!!",
+        "data:image/png;base64,AAA",
+        "data:image/png,%ZZ",
+        "data:image/png,%",
+        "data:image/png;base64,AAAA;foo",
+    ],
+)
+def test_favicon_invalid_data_url_warns_without_resource(href: str) -> None:
+    html = (
+        '<!doctype html><html><head><link rel="icon" '
+        f'href="{href}"><title>T</title></head><body></body></html>'
+    )
+    finding = FaviconRule().evaluate(make_ctx(html))
+    assert finding.status is Status.WARN
+    assert finding.message.code == "best-practices.favicon.invalid-data"

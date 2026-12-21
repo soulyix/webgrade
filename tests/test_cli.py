@@ -804,6 +804,46 @@ def test_config_errors_respect_cli_lang_ru(tmp_path: Path) -> None:
     assert "Не удалось загрузить файл конфигурации" in result.output  # noqa: RUF001
 
 
+def test_verbose_error_hides_traceback_and_secrets(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verbose error output must show the error type/message but never a full
+    traceback (which would dump locals such as URLs or page data) or secret text.
+    At DEBUG, only the exception *type* name may be logged — never its text."""
+    import logging
+    from io import StringIO
+
+    from rich.console import Console
+
+    from webgrade.cli import _print_error
+    from webgrade.errors import ExitCode
+
+    secret = "secret=token-abc-def-ghi"
+    buffer = StringIO()
+    console = Console(
+        file=buffer,
+        width=200,
+        color_system=None,
+        markup=False,
+        highlight=False,
+        emoji=False,
+    )
+    with caplog.at_level(logging.DEBUG, logger="webgrade.cli"):
+        code = _print_error(console, ValueError(f"boom {secret}"), verbose=True, locale="en")
+    output = buffer.getvalue()
+    assert code == int(ExitCode.ERROR)
+    assert "Unexpected error: ValueError" in output
+    assert secret not in output
+    assert "Traceback" not in output
+    for record in caplog.records:
+        assert secret not in record.getMessage()
+        assert record.exc_info is None
+    assert any(
+        record.levelno == logging.DEBUG and "ValueError" in record.getMessage()
+        for record in caplog.records
+    ), "expected a DEBUG record with the exception type name"
+
+
 def test_lang_ru_json_output_is_not_ascii_escaped(local_site: str) -> None:
     result = _run(local_site, "--lang", "ru", "--format", "json", "--allow-private-hosts")
     assert result.exit_code == 0, result.output

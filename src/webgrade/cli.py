@@ -36,6 +36,8 @@ from webgrade.reporting import (
 from webgrade.rules.builtin import build_default_registry
 from webgrade.rules.registry import RuleRegistry
 
+log = logging.getLogger(__name__)
+
 app = typer.Typer(
     name="webgrade",
     add_completion=False,
@@ -394,7 +396,11 @@ def _print_error(
     )
     console.print(Text(message, style="bold red"))
     if verbose and not isinstance(exc, WebGradeError):
-        console.print_exception()  # must be called while the exception is being handled
+        # Verbose users get the error type and message above; a full traceback would
+        # dump local variables (URLs, page data, config) to the terminal or output file.
+        # Only the exception *type* name is logged — never the exception text, which
+        # may carry URLs, page data or secrets.
+        log.debug("unhandled exception: %s", type(exc).__name__)
     return info.exit_code
 
 

@@ -84,8 +84,7 @@ class LazyLoadingRule(Rule):
             ),
             recommendation=Message.of(
                 "performance.lazy-loading.advice",
-                "Add loading=lazy to images below the fold; keep it off for LCP candidates. "
-                "Static analysis cannot determine image position relative to viewport.",
+                "Add loading=lazy to images below the fold; keep it off for LCP candidates.",
             ),
             metrics=metrics,
             evidence=tuple(non_lazy_images[:5]),

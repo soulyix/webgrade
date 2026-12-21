@@ -24,7 +24,7 @@ class SitemapXmlRule(Rule):
             ),
             Metric(
                 name="sitemap_xml_size",
-                value=len(sitemap.body) if sitemap else 0,
+                value=len(sitemap.body) if sitemap is not None and sitemap.status_code < 400 else 0,
                 unit="bytes",
             ),
         )

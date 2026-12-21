@@ -91,7 +91,8 @@ class RenderBlockingRule(Rule):
                     "Move scripts to end of <body> or add async/defer; "
                     "consider type=module for ES modules. "
                     "Inline critical CSS for above-the-fold content; "
-                    "preload non-critical stylesheets with rel=preload as=style.",
+                    "preload non-critical stylesheets with rel=preload as=style and apply "
+                    "them with rel=stylesheet (for example, onload=\"this.rel='stylesheet'\").",
                 ),
                 metrics=metrics,
                 evidence=tuple(evidence),
@@ -117,7 +118,8 @@ class RenderBlockingRule(Rule):
                         "Move scripts to end of <body> or add async/defer; "
                         "consider type=module for ES modules. "
                         "Inline critical CSS for above-the-fold content; "
-                        "preload non-critical stylesheets with rel=preload as=style.",
+                        "preload non-critical stylesheets with rel=preload as=style and apply "
+                        "them with rel=stylesheet (for example, onload=\"this.rel='stylesheet'\").",
                     ),
                     metrics=metrics,
                     evidence=tuple(evidence),
@@ -153,7 +155,8 @@ class RenderBlockingRule(Rule):
                 recommendation=Message.of(
                     "performance.render-blocking.advice-styles-only",
                     "Inline critical CSS for above-the-fold content; "
-                    "preload non-critical stylesheets with rel=preload as=style.",
+                    "preload non-critical stylesheets with rel=preload as=style and apply "
+                    "them with rel=stylesheet (for example, onload=\"this.rel='stylesheet'\").",
                 ),
                 metrics=metrics,
                 evidence=tuple(evidence),

@@ -18,7 +18,7 @@ from webgrade.locales import (
 from webgrade.models import Category, Message
 from webgrade.rules.builtin import build_default_registry
 
-EXPECTED_CATALOG_SIZE = 351
+EXPECTED_CATALOG_SIZE = 354
 
 
 def _placeholders(template: str) -> set[str]:
@@ -108,7 +108,7 @@ def test_render_message_formatting_error_fallback() -> None:
 
 def test_extract_catalog_returns_all_messages() -> None:
     catalog = extract_catalog()
-    assert len(catalog) == 244  # messages extracted from source code (Message.of calls)
+    assert len(catalog) == 247  # messages extracted from source code (Message.of calls)
     # Verify all keys follow the expected pattern
     for code in catalog:
         assert "." in code
@@ -340,6 +340,25 @@ def test_extracted_messages_do_not_use_preformatted_english_detail_params() -> N
         assert "note" not in placeholders, code
     assert "issues" not in _placeholders(extracted["accessibility.landmarks.incomplete"])
     assert "error" not in _placeholders(extracted["seo.sitemap-xml.parse-error"])
+
+
+def test_rule_advice_messages_are_complete_in_both_locales() -> None:
+    en = load_catalog("en")
+    ru = load_catalog("ru")
+    for catalog in (en, ru):
+        assert "og:image" in catalog._data["seo.open-graph.advice-missing-required"]
+        for code in (
+            "performance.render-blocking.advice-both",
+            "performance.render-blocking.advice-styles-only",
+        ):
+            assert "rel=preload as=style" in catalog._data[code]
+            assert "rel=stylesheet" in catalog._data[code]
+        assert "loading=lazy" in catalog._data["performance.lazy-loading.advice"]
+        assert (
+            "Static analysis cannot determine"
+            not in catalog._data["performance.lazy-loading.advice"]
+        )
+        assert "Статический анализ" not in catalog._data["performance.lazy-loading.advice"]
 
 
 def test_engine_rule_error_message_is_localized() -> None:

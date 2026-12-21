@@ -96,5 +96,6 @@ def to_error_info(exc: BaseException) -> ErrorInfo:
             f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in exc.errors()
         )
         return ErrorInfo(code="invalid_config", message=details, exit_code=int(ExitCode.USAGE))
-    message = f"Unexpected error: {type(exc).__name__}: {exc}"
+    # Never surface the exception text: it may contain URLs, page data, or system info.
+    message = f"Unexpected error: {type(exc).__name__}"
     return ErrorInfo(code="internal_error", message=message, exit_code=int(ExitCode.ERROR))

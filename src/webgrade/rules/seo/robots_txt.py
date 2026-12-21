@@ -22,7 +22,7 @@ class RobotsTxtRule(Rule):
             ),
             Metric(
                 name="robots_txt_size",
-                value=len(robots.body) if robots else 0,
+                value=len(robots.body) if robots is not None and robots.status_code < 400 else 0,
                 unit="bytes",
             ),
         )
